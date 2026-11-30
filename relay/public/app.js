@@ -314,10 +314,19 @@ els.pairForm.addEventListener("submit", (event) => {
   claimCode(els.code.value);
 });
 els.forget.addEventListener("click", forgetPhone);
+function resumeConnection() {
+  backoff = 1000;
+  if (reconnectTimer !== null) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  if (!socket || (socket.readyState !== WebSocket.OPEN && socket.readyState !== WebSocket.CONNECTING)) connect();
+}
+
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") scheduleReconnect(true);
+  if (document.visibilityState === "visible") resumeConnection();
 });
-window.addEventListener("online", () => scheduleReconnect(true));
+window.addEventListener("online", resumeConnection);
 
 const stored = readStored();
 if (stored) {

@@ -63,3 +63,6 @@ JSON is handled with the platform `org.json` classes. `androidx.security:securit
 - The 5-minute pairing-code TTL is verified by an e2e test that waits just past `CODE_TTL_MS` and then expects `invalid_or_expired`.
 - The global cap lives in `global_fails`; `purge()` deletes only old `claim_attempts` rows, so the cap is independent of that purge (verified by code review).
 - Final Phase 1 verification (2026-11-29): unit 9/9; deployed functional 12/12 + 3/3; local 5-minute expiry 1/1; local per-IP lockout 1/1; local global cap 1/1.
+- Phase 2 website deployed 2026-11-29 as Worker version `905955db-d79b-498d-b6b5-8d55d7b39287` (asset update to `app.js`).
+- `visibilitychange` and `online` now clear any pending backoff timer and reconnect immediately when the socket is not open/connecting; previously they only reset the backoff value.
+- Website acceptance via `npm run test:website`: assets/CSP, all 15 §9 status rows, toggle with UUID + ack matching, 3 s ack timeout, and visibilitychange reconnect pass on both `wrangler dev --local` and the deployed Worker.

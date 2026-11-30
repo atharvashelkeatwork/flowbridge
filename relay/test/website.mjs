@@ -1,0 +1,426 @@
+// Website state-machine acceptance tests (spec §9 and Phase 2).
+//
+//   RELAY_URL=https://<worker>.<subdomain>.workers.dev \
+//     REGISTRATION_KEY=<key> node test/website.mjs
+//
+// A scripted phone registers, issues a pairing code and drives real relay
+// messages. A minimal DOM shim runs public/app.js without a browser or any
+// extra dependency. Nothing here logs tokens, codes or the registration key.
+
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import WebSocket from "ws";
+
+const BASE = process.env.RELAY_URL ?? "https://media-bridge-relay.atharvashelkeatwork.workers.dev";
+const WS_BASE = BASE.replace(/^http/, "ws");
+const REGISTRATION_KEY = process.env.REGISTRATION_KEY;
+if (!REGISTRATION_KEY) throw new Error("REGISTRATION_KEY env var is required");
+
+const HOST = new URL(BASE).host;
+const APP_SOURCE = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+const HTML_SOURCE = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+const CSS_SOURCE = readFileSync(new URL("../public/style.css", import.meta.url), "utf8");
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitFor(predicate, label, timeout = 10000, interval = 50) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const value = await predicate();
+    if (value) return value;
+    await sleep(interval);
+  }
+  throw new Error(`timed out waiting for ${label}`);
+}
+
+function eventTarget() {
+  const listeners = new Map();
+  return {
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    fire(type, event = {}) {
+      for (const fn of listeners.get(type) ?? []) fn(event);
+    },
+  };
+}
+
+function createElement(id) {
+  return { id, textContent: "", hidden: false, value: "", ...eventTarget() };
+}
+
+async function relayFetch(input, init) {
+  const url = typeof input === "string" && input.startsWith("/") ? `${BASE}${input}` : input;
+  return fetch(url, init);
+}
+
+class FakeWebSocket {
+  static CONNECTING = 0;
+  static OPEN = 1;
+  static CLOSING = 2;
+  static CLOSED = 3;
+
+  constructor(url, registry) {
+    this.url = url;
+    this.readyState = FakeWebSocket.CONNECTING;
+    this.outbox = [];
+    if (registry) registry.push(this);
+    this._ws = new WebSocket(url);
+    this._ws.on("open", () => {
+      this.readyState = FakeWebSocket.OPEN;
+      this._emit("open", {});
+    });
+    this._ws.on("message", (data) => this._emit("message", { data: data.toString() }));
+    this._ws.on("close", (code) => {
+      this.readyState = FakeWebSocket.CLOSED;
+      this._emit("close", { code });
+    });
+    this._ws.on("error", () => this._emit("error", {}));
+  }
+
+  addEventListener(type, fn) {
+    if (!this._listeners) this._listeners = new Map();
+    if (!this._listeners.has(type)) this._listeners.set(type, []);
+    this._listeners.get(type).push(fn);
+  }
+
+  _emit(type, event) {
+    for (const fn of this._listeners?.get(type) ?? []) fn(event);
+  }
+
+  send(data) {
+    this._ws.send(data);
+    try {
+      this.outbox.push(JSON.parse(data));
+    } catch {
+      // The website only sends JSON; ignore anything else.
+    }
+  }
+
+  close() {
+    this._ws.close();
+  }
+
+  receive(msg) {
+    this._emit("message", { data: JSON.stringify(msg) });
+  }
+}
+
+class StubWebSocket {
+  static CONNECTING = 0;
+  static OPEN = 1;
+  static CLOSING = 2;
+  static CLOSED = 3;
+
+  constructor(url, registry) {
+    this.url = url;
+    this.readyState = StubWebSocket.CONNECTING;
+    this.outbox = [];
+    if (registry) registry.push(this);
+  }
+
+  addEventListener(type, fn) {
+    if (!this._listeners) this._listeners = new Map();
+    if (!this._listeners.has(type)) this._listeners.set(type, []);
+    this._listeners.get(type).push(fn);
+  }
+
+  _emit(type, event) {
+    for (const fn of this._listeners?.get(type) ?? []) fn(event);
+  }
+
+  send(data) {
+    try {
+      this.outbox.push(JSON.parse(data));
+    } catch {
+      // The website only sends JSON.
+    }
+  }
+
+  close() {
+    this.readyState = StubWebSocket.CLOSED;
+    this._emit("close", { code: 1000 });
+  }
+
+  receive(msg) {
+    this._emit("message", { data: JSON.stringify(msg) });
+  }
+}
+
+function createWebsite({ stored = null, WebSocketClass = FakeWebSocket, fetchImpl = relayFetch, timers = null, visibilityState = "visible" } = {}) {
+  const els = {
+    toggle: createElement("toggle"),
+    status: createElement("status"),
+    pairForm: createElement("pair-form"),
+    code: createElement("code"),
+    pairError: createElement("pair-error"),
+    forget: createElement("forget"),
+  };
+  const byId = {
+    toggle: els.toggle,
+    status: els.status,
+    "pair-form": els.pairForm,
+    code: els.code,
+    "pair-error": els.pairError,
+    forget: els.forget,
+  };
+  const doc = eventTarget();
+  doc.visibilityState = visibilityState;
+  doc.getElementById = (id) => byId[id] ?? null;
+  const win = eventTarget();
+
+  const storage = new Map();
+  if (stored) storage.set("media-bridge", JSON.stringify(stored));
+  const localStorage = {
+    getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, String(value)),
+    removeItem: (key) => storage.delete(key),
+  };
+
+  const sockets = [];
+  const BoundWebSocket = class extends WebSocketClass {
+    constructor(url) {
+      super(url, sockets);
+    }
+  };
+
+  let fetcher = fetchImpl;
+  const context = vm.createContext({
+    document: doc,
+    window: win,
+    location: { protocol: new URL(BASE).protocol, host: HOST },
+    localStorage,
+    WebSocket: BoundWebSocket,
+    fetch: (...args) => fetcher(...args),
+    crypto: { randomUUID },
+    setTimeout: timers?.setTimeout ?? setTimeout,
+    clearTimeout: timers?.clearTimeout ?? clearTimeout,
+    console,
+  });
+  vm.runInContext(APP_SOURCE, context, { filename: "public/app.js" });
+
+  return {
+    els,
+    doc,
+    win,
+    storage,
+    sockets,
+    context,
+    setFetch: (fn) => {
+      fetcher = fn;
+    },
+  };
+}
+
+function assertRow(site, status, label, enabled) {
+  assert.equal(site.els.status.textContent, status, `status text for "${status}"`);
+  if (label !== undefined) assert.equal(site.els.toggle.textContent, label, `button label for "${status}"`);
+  assert.equal(site.els.toggle.disabled, !enabled, `button enabled state for "${status}"`);
+}
+
+function phoneLog(ws) {
+  const log = [];
+  ws.on("message", (data) => {
+    try {
+      log.push(JSON.parse(data.toString()));
+    } catch {
+      // Ignore non-JSON frames from the relay.
+    }
+  });
+  return log;
+}
+
+async function registerPhone() {
+  const deviceId = randomUUID();
+  const token = randomBytes(32).toString("base64url");
+  const ws = new WebSocket(`${WS_BASE}/ws?role=phone&deviceId=${deviceId}`);
+  const log = phoneLog(ws);
+  await new Promise((resolve, reject) => {
+    ws.once("open", resolve);
+    ws.once("error", reject);
+  });
+  ws.send(JSON.stringify({ v: 1, type: "auth", token, registrationKey: REGISTRATION_KEY }));
+  await waitFor(() => log.find((m) => m.type === "auth_ok"), "phone auth_ok");
+  return { deviceId, token, ws, log };
+}
+
+async function getCode(phone) {
+  phone.ws.send(JSON.stringify({ v: 1, type: "pair:start" }));
+  const msg = await waitFor(() => phone.log.find((m) => m.type === "pair:code"), "pair:code");
+  return msg.code;
+}
+
+async function checkAssets() {
+  assert.match(CSS_SOURCE, /prefers-color-scheme/, "CSS respects light/dark mode");
+  assert.doesNotMatch(HTML_SOURCE, /<script(?![^>]*\bsrc=)[^>]*>/i, "no inline scripts");
+
+  for (const [path, needle] of [
+    ["/", 'id="toggle"'],
+    ["/app.js", "visibilitychange"],
+    ["/style.css", "prefers-color-scheme"],
+  ]) {
+    const response = await fetch(new URL(path, BASE));
+    assert.equal(response.status, 200, `GET ${path}`);
+    assert.match(response.headers.get("content-security-policy") ?? "", /default-src 'self'/);
+    assert.ok((await response.text()).includes(needle), `GET ${path} content`);
+  }
+}
+
+async function checkStatusRows(phone, code) {
+  const site = createWebsite();
+  assertRow(site, "Not paired", "Play", false);
+  assert.equal(site.els.pairForm.hidden, false);
+  assert.equal(site.els.forget.hidden, true);
+
+  // Pair claim 429 keeps the stored tokens (none here) and shows the rate message.
+  site.setFetch(async () => ({ ok: false, status: 429, json: async () => ({ reason: "rate_limited" }) }));
+  site.els.code.value = "00000000";
+  site.els.pairForm.fire("submit", { preventDefault() {} });
+  await waitFor(() => site.els.status.textContent === "Too many attempts, try again later", "pair claim 429 row");
+  assert.equal(site.els.pairError.hidden, false);
+  site.setFetch(relayFetch);
+
+  // Pair with a lowercase, hyphenated code to exercise normalization.
+  site.els.code.value = `${code.slice(0, 4).toLowerCase()}-${code.slice(4).toLowerCase()}`;
+  site.els.pairForm.fire("submit", { preventDefault() {} });
+  await waitFor(() => site.els.pairForm.hidden, "pair form hidden after claim");
+  assert.equal(site.els.forget.hidden, false);
+  const siteSocket = await waitFor(
+    () => site.sockets.find((s) => s.outbox.some((m) => m.type === "auth")),
+    "website auth frame",
+  );
+  await waitFor(() => site.els.status.textContent === "No media playing", "online/none row");
+  assertRow(site, "No media playing", "Play", true);
+
+  // Online playing/paused rows come from real phone state messages.
+  phone.ws.send(JSON.stringify({ v: 1, type: "state", status: "playing" }));
+  await waitFor(() => site.els.toggle.textContent === "Pause", "playing label");
+  assertRow(site, "Phone online", "Pause", true);
+  phone.ws.send(JSON.stringify({ v: 1, type: "state", status: "paused" }));
+  await waitFor(() => site.els.toggle.textContent === "Play", "paused label");
+  assertRow(site, "Phone online", "Play", true);
+
+  async function tap() {
+    const label = site.els.toggle.textContent;
+    site.els.toggle.fire("click");
+    assert.equal(site.els.status.textContent, "Sending…", "pending status after tap");
+    assert.equal(site.els.toggle.disabled, true, "button disabled while pending");
+    const toggle = await waitFor(
+      () => siteSocket.outbox.filter((m) => m.type === "toggle").at(-1),
+      "toggle frame",
+    );
+    assert.match(toggle.id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    await waitFor(() => phone.log.find((m) => m.type === "toggle" && m.id === toggle.id), "relay forwarded toggle");
+    return { id: toggle.id, label };
+  }
+
+  function ack(id, result, status) {
+    phone.ws.send(JSON.stringify({ v: 1, type: "ack", id, result, ...(status ? { status } : {}) }));
+  }
+
+  let sent = await tap();
+  ack(sent.id, "played", "playing");
+  await waitFor(() => site.els.toggle.textContent === "Pause", "played ack label");
+  assertRow(site, "Phone online", "Pause", true);
+
+  sent = await tap();
+  ack(sent.id, "key_sent");
+  await waitFor(() => site.els.status.textContent === "Phone online", "key_sent row");
+  assertRow(site, "Phone online", sent.label, true);
+
+  sent = await tap();
+  ack(sent.id, "no_session");
+  await waitFor(() => site.els.status.textContent === "No media playing", "no_session row");
+  assertRow(site, "No media playing", "Play", true);
+
+  sent = await tap();
+  ack(sent.id, "error");
+  await waitFor(() => site.els.status.textContent === "Couldn't control phone", "ack error row");
+  assertRow(site, "Couldn't control phone", "Play", true);
+
+  sent = await tap();
+  ack(sent.id, "phone_offline");
+  await waitFor(() => site.els.status.textContent === "Phone offline", "ack phone_offline row");
+  assertRow(site, "Phone offline", "Play", false);
+  siteSocket.receive({ v: 1, type: "presence", online: true });
+  assertRow(site, "No media playing", "Play", true);
+
+  // No ack within 3 s re-enables the button with the timeout message.
+  await tap();
+  await waitFor(() => site.els.status.textContent === "Phone didn't respond", "ack timeout row", 5000);
+  assertRow(site, "Phone didn't respond", "Play", true);
+  phone.ws.send(JSON.stringify({ v: 1, type: "state", status: "playing" }));
+  await waitFor(() => site.els.status.textContent === "Phone online", "state clears notice");
+  assertRow(site, "Phone online", "Pause", true);
+
+  // Presence off disables the button and clears the live label.
+  phone.ws.close();
+  await waitFor(() => site.els.status.textContent === "Phone offline", "presence offline row");
+  assertRow(site, "Phone offline", "Play", false);
+
+  // visibilitychange must reconnect immediately, not wait for backoff.
+  siteSocket.close();
+  await waitFor(() => siteSocket.readyState === FakeWebSocket.CLOSED, "website socket closed");
+  site.doc.visibilityState = "visible";
+  site.doc.fire("visibilitychange");
+  const replacement = await waitFor(() => site.sockets.find((s) => s !== siteSocket), "visibilitychange reconnect", 1000);
+  await waitFor(() => replacement.outbox.some((m) => m.type === "auth"), "reconnect auth frame");
+
+  return site;
+}
+
+function checkAuthErrorRows(stored) {
+  const noTimers = { setTimeout: () => 0, clearTimeout: () => {} };
+  const connecting = createWebsite({ stored, WebSocketClass: StubWebSocket, timers: noTimers });
+  assertRow(connecting, "Connecting…", "Play", false);
+
+  for (const [reason, status] of [
+    ["rate_limited", "Try again shortly"],
+    ["timeout", "Try again shortly"],
+    ["bad_token", "Not paired"],
+    ["unknown_device", "Not paired"],
+  ]) {
+    const site = createWebsite({ stored, WebSocketClass: StubWebSocket, timers: noTimers });
+    site.sockets[0].receive({ v: 1, type: "auth_error", reason });
+    assertRow(site, status, "Play", false);
+    if (reason === "bad_token" || reason === "unknown_device") {
+      assert.equal(site.els.pairForm.hidden, false);
+      assert.equal(site.storage.has("media-bridge"), false);
+    } else {
+      assert.equal(site.storage.has("media-bridge"), true);
+    }
+  }
+}
+
+async function run() {
+  await checkAssets();
+  const phone = await registerPhone();
+  let site;
+  try {
+    const code = await getCode(phone);
+    site = await checkStatusRows(phone, code);
+    const stored = JSON.parse(site.storage.get("media-bridge"));
+    checkAuthErrorRows(stored);
+  } finally {
+    phone.ws.close();
+    for (const ws of site?.sockets ?? []) {
+      try {
+        ws.close();
+      } catch {
+        // Already closed.
+      }
+    }
+  }
+  console.log("website checks passed: assets + 15 status-table rows + toggle flow + visibilitychange reconnect");
+}
+
+try {
+  await run();
+  process.exit(0);
+} catch (error) {
+  console.error(error);
+  process.exit(1);
+}
