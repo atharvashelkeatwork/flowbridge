@@ -1,7 +1,16 @@
-// Relay integration tests (spec §3 alternative): run against `wrangler dev --local`.
-//   cp .dev.vars.example .dev.vars   (set REGISTRATION_KEY)
-//   npm run dev                      (terminal 1)
-//   RELAY_URL=http://127.0.0.1:8787 REGISTRATION_KEY=<key> node test/e2e.mjs
+// Relay integration tests (spec §3 alternative).
+//
+// Deployed functional run (Cloudflare provides CF-Connecting-IP):
+//   RELAY_URL=https://<worker>.<subdomain>.workers.dev \
+//     SIMULATE_IP=0 SKIP_RATE_LIMIT_TESTS=1 npm test
+//
+// Local rate-limit run (wrangler dev --local honors a simulated CF-Connecting-IP):
+//   npm run dev                                  (terminal 1)
+//   RELAY_URL=http://127.0.0.1:8787 SIMULATE_IP=1 node test/e2e.mjs
+//
+// SIMULATE_IP defaults to on for localhost and off otherwise. Rate-limit tests
+// must be skipped on deployed Workers because Cloudflare rejects client-supplied
+// CF-Connecting-IP headers with 403 before the Worker runs.
 //
 // Nothing here logs tokens, codes or the registration key.
 
@@ -14,6 +23,10 @@ const BASE = process.env.RELAY_URL ?? "http://127.0.0.1:8787";
 const WSB = BASE.replace(/^http/, "ws");
 const REGISTRATION_KEY = process.env.REGISTRATION_KEY;
 if (!REGISTRATION_KEY) throw new Error("REGISTRATION_KEY env var is required");
+const SIMULATE_IP =
+  process.env.SIMULATE_IP === "1" ||
+  (process.env.SIMULATE_IP !== "0" && /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/.test(BASE));
+const rateTest = process.env.SKIP_RATE_LIMIT_TESTS === "1" ? test.skip : test;
 
 const sockets = new Set();
 after(() => {
@@ -34,6 +47,7 @@ function openSocket(role, deviceId) {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(`${WSB}/ws?role=${role}&deviceId=${deviceId}`);
     ws._log = [];
+    ws._seen = 0;
     ws._closeCode = undefined;
     ws.on("close", (code) => {
       ws._closeCode = code;
@@ -59,24 +73,31 @@ function send(ws, payload) {
   ws.send(JSON.stringify({ v: 1, ...payload }));
 }
 
+// Consume matching messages so repeated waits on one socket (e.g. a second
+// pair:start) do not reuse an older pair:code from the log.
+function takeMessage(ws, predicate) {
+  for (let i = ws._seen; i < ws._log.length; i++) {
+    if (predicate(ws._log[i])) {
+      ws._seen = i + 1;
+      return ws._log[i];
+    }
+  }
+  return null;
+}
+
 function waitFor(ws, predicate, timeout = 5000) {
-  const existing = ws._log.find(predicate);
+  const existing = takeMessage(ws, predicate);
   if (existing) return Promise.resolve(existing);
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       cleanup();
       reject(new Error("timed out waiting for message"));
     }, timeout);
-    const handler = (data) => {
-      let msg;
-      try {
-        msg = JSON.parse(data.toString());
-      } catch {
-        return;
-      }
-      if (predicate(msg)) {
+    const handler = () => {
+      const message = takeMessage(ws, predicate);
+      if (message) {
         cleanup();
-        resolve(msg);
+        resolve(message);
       }
     };
     const cleanup = () => {
@@ -119,9 +140,11 @@ function expectClose(ws, expectedCode, timeout = 5000) {
 }
 
 async function claim(code, ip = `203.0.113.${Math.floor(Math.random() * 200) + 1}`) {
+  const headers = { "Content-Type": "application/json" };
+  if (SIMULATE_IP) headers["CF-Connecting-IP"] = ip;
   const response = await fetch(`${BASE}/api/pair/claim`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "CF-Connecting-IP": ip },
+    headers,
     body: JSON.stringify({ code }),
   });
   const body = await response.json().catch(() => ({}));
@@ -368,7 +391,28 @@ test("state survives a socket loss (no reliance on DO instance fields)", async (
   assert.equal(cached.status, "paused");
 });
 
-test("global failed-claim cap blocks all claims after 100 failures", { timeout: 60000 }, async () => {
+test("a code expires after its 5-minute TTL", { timeout: 330000 }, async () => {
+  const phone = await registerPhone();
+  const code = await getCode(phone);
+  // CODE_TTL_MS is 300_000 in protocol.ts; wait just past it (§5 step 4).
+  await new Promise((resolve) => setTimeout(resolve, 301000));
+  const expired = await claim(code);
+  assert.equal(expired.status, 404);
+  assert.equal(expired.body.reason, "invalid_or_expired");
+});
+
+rateTest("per-IP lockout returns 429 after 5 consecutive failures", async () => {
+  const ip = `192.0.2.${Math.floor(Math.random() * 200) + 1}`;
+  for (let i = 0; i < 5; i++) {
+    const result = await claim("00000000", ip);
+    assert.equal(result.status, 404);
+  }
+  const blocked = await claim("00000000", ip);
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.body.reason, "rate_limited");
+});
+
+rateTest("global failed-claim cap blocks all claims after 100 failures", { timeout: 60000 }, async () => {
   for (let i = 0; i < 100; i++) {
     const result = await claim("00000000", `198.51.100.${(i % 200) + 1}`);
     assert.equal(result.status, 404);

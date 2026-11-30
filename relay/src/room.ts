@@ -353,8 +353,11 @@ export class Room extends DurableObject<Env> {
         now,
         now,
       );
+      // Descending insertion order puts the newest sessions first, so OFFSET 5
+      // selects only sessions older than the newest five (spec §5 step 6).
+      // rowid breaks same-millisecond created_at ties deterministically.
       const extra = this.sql
-        .exec("SELECT id FROM web_sessions ORDER BY created_at ASC, id ASC LIMIT -1 OFFSET ?", MAX_WEB_SESSIONS)
+        .exec("SELECT id FROM web_sessions ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?", MAX_WEB_SESSIONS)
         .toArray() as { id: string }[];
       for (const row of extra) this.sql.exec("DELETE FROM web_sessions WHERE id = ?", row.id);
     });

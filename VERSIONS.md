@@ -53,3 +53,13 @@ JSON is handled with the platform `org.json` classes. `androidx.security:securit
 - Media callbacks use framework `android.media.session.MediaController.Callback` per spec §7.4/§7.5; Keystore uses `KeyProperties.KEY_ALGORITHM_AES` and `javax.crypto.SecretKey`.
 - POSIX `android/gradlew` was added from the pinned Gradle 9.6.0 distribution and made executable; `Chat With OpenCode` is ignored.
 - Git repository initialized on `main` with origin `git@github.com:atharvashelkeatwork/phone-media-control.git`; Phase 0 committed after verification. No push without a separate request.
+- Relay deployed 2026-11-29 to `https://media-bridge-relay.atharvashelkeatwork.workers.dev` with Wrangler 4.168.0. Initial version ID `b1753622-4566-429e-8c42-522c8c1ddcac`; final Phase 1 version ID `ade5756b-9dff-4f64-b632-5e0d847a1c34` after the web-session eviction fix.
+- `workers.dev` was enabled by default because it is not explicit in `wrangler.toml`; no custom domain is used.
+- Cloudflare rejects client-supplied `CF-Connecting-IP` with 403 before the Worker runs. The e2e harness therefore runs functional tests against the deployed Worker with Cloudflare's real client IP, and per-IP/global rate-limit tests against `wrangler dev --local` with `SIMULATE_IP=1`.
+- The production per-IP cap of 10 claims per 5 minutes is enforced on the deployed Worker. Deployed functional tests are split into two batches separated by more than 5 minutes so the cap is not mistaken for a failure; all functional tests pass across those batches. Per-IP lockout and the 100-failure global cap pass locally with fresh Durable Object state.
+- The e2e `waitFor()` helper consumes matched messages with a per-socket cursor. Without this, repeated `pair:start` on one phone socket reused the first `pair:code` from the log and produced false `invalid_or_expired` failures.
+- Web-session eviction orders by `created_at DESC, rowid DESC` before `OFFSET 5`. Ascending order evicted the just-created sixth session when timestamps collided, causing a false `bad_token` on the newest browser.
+- Durable Object alarms fire correctly on the deployed Worker. `wrangler dev --local` did not fire the 10 s/75 s alarms during a local full-suite run, so alarm acceptance is verified against the deployed Worker.
+- The 5-minute pairing-code TTL is verified by an e2e test that waits just past `CODE_TTL_MS` and then expects `invalid_or_expired`.
+- The global cap lives in `global_fails`; `purge()` deletes only old `claim_attempts` rows, so the cap is independent of that purge (verified by code review).
+- Final Phase 1 verification (2026-11-29): unit 9/9; deployed functional 12/12 + 3/3; local 5-minute expiry 1/1; local per-IP lockout 1/1; local global cap 1/1.
