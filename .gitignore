@@ -1,0 +1,23 @@
+# Node / Wrangler
+node_modules/
+.wrangler/
+dist/
+relay/.dev.vars
+
+# Android / Gradle
+.gradle/
+android/.gradle/
+android/local.properties
+android/app/build/
+android/build/
+android/.idea/
+*.apk
+*.aab
+local.properties
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Local OpenCode chat export
+Chat With OpenCode

@@ -1,0 +1,9 @@
+# Copy to android/local.properties (gitignored). Never commit real values.
+# Android SDK location (Windows path example; use forward slashes or escaped backslashes).
+sdk.dir=C\:/Users/<you>/AppData/Local/Android/Sdk
+
+# Full WebSocket endpoint base; the app appends ?role=phone&deviceId=<uuid>.
+RELAY_URL=wss://media-bridge-relay.<your-subdomain>.workers.dev/ws
+
+# Must match the Worker secret set with: wrangler secret put REGISTRATION_KEY
+REGISTRATION_KEY=replace-with-the-same-long-random-string

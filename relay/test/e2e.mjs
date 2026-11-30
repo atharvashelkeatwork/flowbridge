@@ -1,0 +1,379 @@
+// Relay integration tests (spec §3 alternative): run against `wrangler dev --local`.
+//   cp .dev.vars.example .dev.vars   (set REGISTRATION_KEY)
+//   npm run dev                      (terminal 1)
+//   RELAY_URL=http://127.0.0.1:8787 REGISTRATION_KEY=<key> node test/e2e.mjs
+//
+// Nothing here logs tokens, codes or the registration key.
+
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { after, test } from "node:test";
+import WebSocket from "ws";
+
+const BASE = process.env.RELAY_URL ?? "http://127.0.0.1:8787";
+const WSB = BASE.replace(/^http/, "ws");
+const REGISTRATION_KEY = process.env.REGISTRATION_KEY;
+if (!REGISTRATION_KEY) throw new Error("REGISTRATION_KEY env var is required");
+
+const sockets = new Set();
+after(() => {
+  for (const ws of sockets) {
+    try {
+      ws.close();
+    } catch {
+      // already gone
+    }
+  }
+});
+
+function token() {
+  return randomBytes(32).toString("base64url");
+}
+
+function openSocket(role, deviceId) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(`${WSB}/ws?role=${role}&deviceId=${deviceId}`);
+    ws._log = [];
+    ws._closeCode = undefined;
+    ws.on("close", (code) => {
+      ws._closeCode = code;
+    });
+    ws.on("message", (data) => {
+      let msg;
+      try {
+        msg = JSON.parse(data.toString());
+      } catch {
+        return;
+      }
+      ws._log.push(msg);
+    });
+    ws.once("open", () => {
+      sockets.add(ws);
+      resolve(ws);
+    });
+    ws.once("error", reject);
+  });
+}
+
+function send(ws, payload) {
+  ws.send(JSON.stringify({ v: 1, ...payload }));
+}
+
+function waitFor(ws, predicate, timeout = 5000) {
+  const existing = ws._log.find(predicate);
+  if (existing) return Promise.resolve(existing);
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error("timed out waiting for message"));
+    }, timeout);
+    const handler = (data) => {
+      let msg;
+      try {
+        msg = JSON.parse(data.toString());
+      } catch {
+        return;
+      }
+      if (predicate(msg)) {
+        cleanup();
+        resolve(msg);
+      }
+    };
+    const cleanup = () => {
+      clearTimeout(timer);
+      ws.off("message", handler);
+    };
+    ws.on("message", handler);
+  });
+}
+
+function expectClose(ws, expectedCode, timeout = 5000) {
+  if (ws._closeCode !== undefined) {
+    try {
+      assert.equal(ws._closeCode, expectedCode);
+      return Promise.resolve(ws._closeCode);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error(`timed out waiting for close ${expectedCode}`));
+    }, timeout);
+    const handler = (code) => {
+      cleanup();
+      try {
+        assert.equal(code, expectedCode);
+        resolve(code);
+      } catch (error) {
+        reject(error);
+      }
+    };
+    const cleanup = () => {
+      clearTimeout(timer);
+      ws.off("close", handler);
+    };
+    ws.on("close", handler);
+  });
+}
+
+async function claim(code, ip = `203.0.113.${Math.floor(Math.random() * 200) + 1}`) {
+  const response = await fetch(`${BASE}/api/pair/claim`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "CF-Connecting-IP": ip },
+    body: JSON.stringify({ code }),
+  });
+  const body = await response.json().catch(() => ({}));
+  return { status: response.status, body };
+}
+
+async function registerPhone(phoneToken = token()) {
+  const deviceId = randomUUID();
+  const ws = await openSocket("phone", deviceId);
+  send(ws, { type: "auth", token: phoneToken, registrationKey: REGISTRATION_KEY });
+  await waitFor(ws, (m) => m.type === "auth_ok");
+  return { ws, deviceId, phoneToken };
+}
+
+async function getCode(phone) {
+  send(phone.ws, { type: "pair:start" });
+  const msg = await waitFor(phone.ws, (m) => m.type === "pair:code");
+  return msg.code;
+}
+
+async function pairBrowser(phone) {
+  const code = await getCode(phone);
+  const result = await claim(code);
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  const web = await openSocket("web", phone.deviceId);
+  send(web, { type: "auth", token: result.body.webToken });
+  await waitFor(web, (m) => m.type === "auth_ok");
+  return { web, webToken: result.body.webToken };
+}
+
+test("registration requires the key and rejects a wrong token afterwards", async () => {
+  const deviceId = randomUUID();
+  const noKey = await openSocket("phone", deviceId);
+  send(noKey, { type: "auth", token: token() });
+  await waitFor(noKey, (m) => m.type === "auth_error" && m.reason === "bad_registration");
+  await expectClose(noKey, 4401);
+
+  const phone = await registerPhone();
+  const wrong = await openSocket("phone", phone.deviceId);
+  send(wrong, { type: "auth", token: token() });
+  await waitFor(wrong, (m) => m.type === "auth_error" && m.reason === "bad_token");
+  await expectClose(wrong, 4401);
+});
+
+test("unauthenticated sockets are closed after 10 s", { timeout: 15000 }, async () => {
+  const ws = await openSocket("phone", randomUUID());
+  await expectClose(ws, 4401, 13000);
+});
+
+test("bad frames are closed with 4400", async () => {
+  for (const payload of [
+    "not json",
+    JSON.stringify({ v: 1, type: "unknown" }),
+    JSON.stringify({ v: 2, type: "hb" }),
+    "x".repeat(2100),
+  ]) {
+    const ws = await openSocket("phone", randomUUID());
+    ws.send(payload);
+    await expectClose(ws, 4400);
+  }
+  const binary = await openSocket("phone", randomUUID());
+  binary.send(Buffer.from([1, 2, 3]));
+  await expectClose(binary, 4400);
+});
+
+test("a code works once, then fails; bad format is rejected before the DO", async () => {
+  const phone = await registerPhone();
+  const code = await getCode(phone);
+  const first = await claim(code);
+  assert.equal(first.status, 200);
+  const reused = await claim(code);
+  assert.equal(reused.status, 404);
+  assert.equal(reused.body.reason, "invalid_or_expired");
+  const malformed = await claim("BAD");
+  assert.equal(malformed.status, 400);
+  assert.equal(malformed.body.reason, "bad_format");
+});
+
+test("claim fails with 409 when the phone is offline", async () => {
+  const phone = await registerPhone();
+  const code = await getCode(phone);
+  phone.ws.close();
+  const result = await claim(code);
+  assert.equal(result.status, 409);
+  assert.equal(result.body.reason, "phone_offline");
+});
+
+test("role permission matrix is enforced", async () => {
+  const phone = await registerPhone();
+  const browser = await pairBrowser(phone);
+
+  send(browser.web, { type: "state", status: "playing" });
+  await expectClose(browser.web, 4400);
+
+  const badPhone = await openSocket("phone", phone.deviceId);
+  send(badPhone, { type: "auth", token: phone.phoneToken });
+  await waitFor(badPhone, (m) => m.type === "auth_ok");
+  send(badPhone, { type: "toggle", id: randomUUID() });
+  await expectClose(badPhone, 4400);
+});
+
+test("toggle reaches the phone with issuedAt and the ack returns to the web", async () => {
+  const phone = await registerPhone();
+  const browser = await pairBrowser(phone);
+  await waitFor(browser.web, (m) => m.type === "presence" && m.online === true);
+
+  const id = randomUUID();
+  send(browser.web, { type: "toggle", id });
+  const forwarded = await waitFor(phone.ws, (m) => m.type === "toggle" && m.id === id);
+  assert.equal(typeof forwarded.issuedAt, "number");
+  send(phone.ws, { type: "ack", id, result: "paused", status: "paused" });
+  const ack = await waitFor(browser.web, (m) => m.type === "ack" && m.id === id);
+  assert.equal(ack.result, "paused");
+  assert.equal(ack.status, "paused");
+});
+
+test("offline phone gets a direct phone_offline ack", async () => {
+  const phone = await registerPhone();
+  const browser = await pairBrowser(phone);
+  phone.ws.close();
+  await waitFor(browser.web, (m) => m.type === "presence" && m.online === false);
+  const id = randomUUID();
+  send(browser.web, { type: "toggle", id });
+  const ack = await waitFor(browser.web, (m) => m.type === "ack" && m.id === id);
+  assert.equal(ack.result, "phone_offline");
+});
+
+test("presence flips immediately on phone disconnect and no cached state is served", async () => {
+  const phone = await registerPhone();
+  send(phone.ws, { type: "state", status: "playing" });
+  const browser = await pairBrowser(phone);
+  await waitFor(browser.web, (m) => m.type === "presence" && m.online === true);
+  await waitFor(browser.web, (m) => m.type === "state" && m.status === "playing");
+
+  phone.ws.close();
+  await waitFor(browser.web, (m) => m.type === "presence" && m.online === false);
+
+  // A new web socket while offline must not receive cached state.
+  const late = await openSocket("web", phone.deviceId);
+  send(late, { type: "auth", token: browser.webToken });
+  await waitFor(late, (m) => m.type === "auth_ok");
+  await waitFor(late, (m) => m.type === "presence" && m.online === false);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(late._log.some((m) => m.type === "state"), false);
+});
+
+test("single alarm handles auth timeout and 75 s phone silence together", { timeout: 100000 }, async () => {
+  const phone = await registerPhone();
+  const browser = await pairBrowser(phone);
+  await waitFor(browser.web, (m) => m.type === "presence" && m.online === true);
+
+  // A second socket that never authenticates must be closed at 10 s.
+  const idle = await openSocket("phone", phone.deviceId);
+  const started = Date.now();
+  await expectClose(idle, 4401, 15000);
+  assert.ok(Date.now() - started >= 9000, "auth timeout fired too early");
+
+  // No hb from here: the phone silence deadline must still fire.
+  await waitFor(browser.web, (m) => m.type === "presence" && m.online === false, 85000);
+});
+
+test("second authenticated phone replaces the first with 4409", async () => {
+  const phone = await registerPhone();
+  const replacement = await openSocket("phone", phone.deviceId);
+  send(replacement, { type: "auth", token: phone.phoneToken });
+  await waitFor(replacement, (m) => m.type === "auth_ok");
+  await expectClose(phone.ws, 4409);
+});
+
+test("rotate and revoke_web invalidate web sessions", async () => {
+  const phone = await registerPhone();
+  const browser = await pairBrowser(phone);
+  const newToken = token();
+
+  send(phone.ws, { type: "rotate", newToken });
+  await waitFor(phone.ws, (m) => m.type === "rotate_ok");
+  await expectClose(browser.web, 4401);
+
+  const oldWeb = await openSocket("web", phone.deviceId);
+  send(oldWeb, { type: "auth", token: browser.webToken });
+  await waitFor(oldWeb, (m) => m.type === "auth_error" && m.reason === "bad_token");
+  await expectClose(oldWeb, 4401);
+
+  const browser2 = await pairBrowser(phone);
+  send(phone.ws, { type: "revoke_web" });
+  await waitFor(phone.ws, (m) => m.type === "revoke_web_ok");
+  await expectClose(browser2.web, 4401);
+
+  // The rotated phone token still works; the old one does not.
+  const reconnected = await openSocket("phone", phone.deviceId);
+  send(reconnected, { type: "auth", token: newToken });
+  await waitFor(reconnected, (m) => m.type === "auth_ok");
+  const stale = await openSocket("phone", phone.deviceId);
+  send(stale, { type: "auth", token: phone.phoneToken });
+  await waitFor(stale, (m) => m.type === "auth_error" && m.reason === "bad_token");
+  await expectClose(stale, 4401);
+});
+
+// NOTE: the global-cap test is last because it deliberately blocks all pairing
+// for the rest of the hour bucket.
+test("a 6th paired browser evicts the oldest and gets bad_token on auth", async () => {
+  const phone = await registerPhone();
+  const browsers = [];
+  for (let i = 0; i < 6; i++) browsers.push(await pairBrowser(phone));
+  await expectClose(browsers[0].web, 4401);
+  const retry = await openSocket("web", phone.deviceId);
+  send(retry, { type: "auth", token: browsers[0].webToken });
+  await waitFor(retry, (m) => m.type === "auth_error" && m.reason === "bad_token");
+  await expectClose(retry, 4401);
+});
+
+test("dropped rotate_ok is recoverable with the old or pending token", async () => {
+  const phone = await registerPhone();
+  const newToken = token();
+  send(phone.ws, { type: "rotate", newToken });
+  // Simulate a lost rotate_ok by closing immediately.
+  phone.ws.close();
+
+  const oldFirst = await openSocket("phone", phone.deviceId);
+  send(oldFirst, { type: "auth", token: phone.phoneToken });
+  const oldResult = await waitFor(oldFirst, (m) => m.type === "auth_ok" || m.type === "auth_error");
+  if (oldResult.type === "auth_error") {
+    await expectClose(oldFirst, 4401);
+    const pending = await openSocket("phone", phone.deviceId);
+    send(pending, { type: "auth", token: newToken });
+    await waitFor(pending, (m) => m.type === "auth_ok");
+  } else {
+    assert.equal(oldResult.type, "auth_ok");
+  }
+});
+
+test("state survives a socket loss (no reliance on DO instance fields)", async () => {
+  const phone = await registerPhone();
+  send(phone.ws, { type: "state", status: "paused" });
+  phone.ws.close();
+
+  const replacement = await openSocket("phone", phone.deviceId);
+  send(replacement, { type: "auth", token: phone.phoneToken });
+  await waitFor(replacement, (m) => m.type === "auth_ok");
+
+  const browser = await pairBrowser({ ...phone, ws: replacement });
+  await waitFor(browser.web, (m) => m.type === "presence" && m.online === true);
+  const cached = await waitFor(browser.web, (m) => m.type === "state");
+  assert.equal(cached.status, "paused");
+});
+
+test("global failed-claim cap blocks all claims after 100 failures", { timeout: 60000 }, async () => {
+  for (let i = 0; i < 100; i++) {
+    const result = await claim("00000000", `198.51.100.${(i % 200) + 1}`);
+    assert.equal(result.status, 404);
+  }
+  const blocked = await claim("00000000");
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.body.reason, "rate_limited");
+});

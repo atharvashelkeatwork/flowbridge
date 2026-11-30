@@ -1,0 +1,55 @@
+# Pinned versions and build-time verification notes
+
+Recorded: 2026-11-27. These versions are pinned in the build files. Do not use "latest".
+
+## Tools and runtime
+
+| Item | Pinned version | Where pinned / notes |
+|---|---|---|
+| Node.js | 26.13.1 LTS "Lithium" | Install from nodejs.org. Wrangler 4.168.0 requires Node >= 22.12.0. |
+| npm | bundled with Node 26.13.1 | No separate pin; Node version determines it. |
+| Wrangler | 4.168.0 | `relay/package.json`. Above the 4.20.0 minimum for selective `run_worker_first`. |
+| TypeScript | 5.9.3 | `relay/package.json`, `relay/tsconfig.json`. |
+| Vitest | 4.1.12 | `relay/package.json` (required by the current Workers test integration). |
+| `ws` | 8.23.0 | `relay/package.json`; used by the Node integration test script. |
+| `@cloudflare/workers-types` | 5.20261127.1 | `relay/package.json`; satisfies Wrangler 4.168.0 peer range. |
+| JDK | OpenJDK 21.0.13.0.3 (Ubuntu build 21.0.13.0.3+1-1-24.04.1-Ubuntu) | Installed version recorded 2026-11-29. AGP 9.5 requires JDK >= 17. |
+| Gradle | 9.6.0 | `android/gradle/wrapper/gradle-wrapper.properties`; AGP 9.5 minimum/default. |
+| Android Gradle Plugin | 9.5.3 | `android/build.gradle.kts`. |
+| Kotlin Gradle plugin | 2.4.21 | Declared with `apply false` in `android/build.gradle.kts` to align AGP built-in Kotlin. Do NOT apply `org.jetbrains.kotlin.android` (incompatible with AGP 9). |
+| Android SDK platform | 37 (`platforms;android-37.2`) | `compileSdk = 37`, `targetSdk = 36` because pinned `androidx.core` 1.19.1 and OkHttp 5.5.1 require compileSdk 37+. |
+| Android SDK Build Tools | 36.0.0 | Install via SDK manager. |
+| Android SDK Command-line Tools | 23.0 | Archive `commandlinetools-linux-16111833_latest.zip`, SHA-1 `e025545c62a8e64c7559119566a569fb1dec5f60`; install under `$ANDROID_HOME/cmdline-tools/23.0`. |
+| Android SDK Platform Tools | 37.0.3 | Installed for `adb`; version reported by `adb --version`. |
+| `minSdk` | 26 | App supports Android 8.0+. |
+
+## Android libraries
+
+| Library | Pinned version |
+|---|---|
+| `com.squareup.okhttp3:okhttp` | 5.5.1 |
+| `androidx.core:core-ktx` | 1.19.1 |
+| `androidx.appcompat:appcompat` | 1.8.0 |
+| `androidx.lifecycle:lifecycle-runtime-ktx` | 2.11.1 |
+| `androidx.media:media` | 1.8.0 |
+
+JSON is handled with the platform `org.json` classes. `androidx.security:security-crypto` is deliberately NOT used; credentials use a direct Android Keystore AES-GCM wrapper (§4.1).
+
+## Verification notes (spec §17)
+
+- `run_worker_first = ["/ws", "/api/*"]` is valid Wrangler TOML syntax. Selective `run_worker_first` requires Wrangler >= 4.20.0; 4.168.0 is pinned.
+- Verified with `wrangler dev` on 2026-11-29 using Node 26.13.1: `GET /` serves `public/index.html`, `GET /ws` without an upgrade reaches the Worker with 426, and `POST /api/pair/claim` reaches the Worker with 400 for a malformed code.
+- SQLite-backed Durable Object classes must be exported from `src/index.ts`; Wrangler 4.168.0 rejects `wrangler dev` otherwise. Fixed by re-exporting `Room` and `Directory`.
+- Unknown GET paths are served by the Worker fallback and return 404, as §8.1 requires. Earlier they produced 500 because the assets fetch exception was caught by the generic handler; fixed with a dedicated asset fallback.
+- `public/_headers` is honored by the current static-assets implementation: static files carry `nosniff`, `no-referrer`, and a `Content-Security-Policy`. Worker-generated responses additionally use the runtime host in `connect-src`.
+- `ctx.getWebSockets()` can return sockets that are closing. The `authed: false` + `readyState === OPEN` presence check is kept unconditionally.
+- `crypto.subtle.timingSafeEqual` is a Workers extension and is confirmed available; no runtime check is needed.
+- Free-plan limits in spec §3.1 were verified at review time; re-verify at deploy time.
+- Device-test the media-key fallback early in Phase 4; OEM builds are the likeliest place for differences.
+- Human prerequisites (Cloudflare login + secret, JDK/SDK install, phone debugging and permissions) are the human's responsibility per spec §11.
+- Android build verified 2026-11-29: `./gradlew assembleDebug` succeeds with the pinned Gradle 9.6.0 wrapper, JDK 21, SDK platform 36 + build-tools 36.0.0 + platform-tools 37.0.3, and compile platform 37.2.
+- `androidx.core:core(-ktx):1.19.1` and `okhttp-android:5.5.1` require compileSdk 37; `targetSdk` remains 36.
+- OkHttp 5.5.1 `pingInterval` takes `kotlin.time.Duration`; the phone heartbeat uses `30.seconds` (spec §7.6).
+- Media callbacks use framework `android.media.session.MediaController.Callback` per spec §7.4/§7.5; Keystore uses `KeyProperties.KEY_ALGORITHM_AES` and `javax.crypto.SecretKey`.
+- POSIX `android/gradlew` was added from the pinned Gradle 9.6.0 distribution and made executable; `Chat With OpenCode` is ignored.
+- Git repository initialized on `main` with origin `git@github.com:atharvashelkeatwork/phone-media-control.git`; Phase 0 committed after verification. No push without a separate request.

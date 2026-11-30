@@ -1,0 +1,328 @@
+"use strict";
+
+// Website state machine (spec §9). One button + one status line; the pair
+// controls are only visible while unpaired.
+const els = {
+  toggle: document.getElementById("toggle"),
+  status: document.getElementById("status"),
+  pairForm: document.getElementById("pair-form"),
+  code: document.getElementById("code"),
+  pairError: document.getElementById("pair-error"),
+  forget: document.getElementById("forget"),
+};
+
+const STORAGE_KEY = "media-bridge";
+const ACK_TIMEOUT_MS = 3000;
+const MAX_BACKOFF_MS = 30000;
+
+let deviceId = null;
+let webToken = null;
+let socket = null;
+let connecting = false;
+let backoff = 1000;
+let reconnectTimer = null;
+let presence = false; // never trust state until presence is true
+let playback = "none";
+let pending = null; // { id, timer }
+let notice = null; // short-lived status text, e.g. "Phone didn't respond"
+let authIssue = null; // "rate_limited" | "timeout"
+
+function readStored() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (typeof parsed.deviceId === "string" && typeof parsed.webToken === "string") return parsed;
+  } catch (_) {
+    // Storage unavailable or corrupt: behave as unpaired.
+  }
+  return null;
+}
+
+function storeTokens(nextDeviceId, nextWebToken) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ deviceId: nextDeviceId, webToken: nextWebToken }));
+  } catch (_) {
+    // Keep working in memory for this tab.
+  }
+  deviceId = nextDeviceId;
+  webToken = nextWebToken;
+}
+
+function clearTokens() {
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+  } catch (_) {
+    // Nothing to do.
+  }
+  deviceId = null;
+  webToken = null;
+  presence = false;
+  playback = "none";
+  authIssue = null;
+}
+
+function normalizeCode(raw) {
+  return raw.toUpperCase().replace(/[\s-]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1");
+}
+
+function render() {
+  const paired = Boolean(deviceId && webToken);
+
+  els.pairForm.hidden = paired;
+  els.forget.hidden = !paired;
+
+  let label = "Play";
+  let text = "Not paired";
+  let enabled = false;
+
+  if (!paired) {
+    text = authIssue === "rate_limited" ? "Too many attempts, try again later" : "Not paired";
+  } else if (authIssue === "rate_limited" || authIssue === "timeout") {
+    text = "Try again shortly";
+  } else if (connecting || socket === null || socket.readyState === WebSocket.CONNECTING) {
+    text = "Connecting…";
+  } else if (!presence) {
+    text = "Phone offline";
+  } else if (pending) {
+    text = "Sending…";
+  } else if (notice) {
+    text = notice;
+    label = playback === "playing" ? "Pause" : "Play";
+    enabled = true;
+  } else if (playback === "none") {
+    text = "No media playing";
+  } else {
+    text = "Phone online";
+    label = playback === "playing" ? "Pause" : "Play";
+    enabled = true;
+  }
+
+  // "No media playing" is online and actionable: user can try to resume.
+  if (paired && presence && !pending && !notice && !authIssue && playback === "none") enabled = true;
+
+  els.toggle.textContent = label;
+  els.toggle.disabled = !enabled;
+  els.status.textContent = text;
+}
+
+function setNotice(text) {
+  notice = text;
+  render();
+}
+
+function clearNotice() {
+  if (notice === null) return;
+  notice = null;
+  render();
+}
+
+function scheduleReconnect(reset) {
+  if (reset) backoff = 1000;
+  if (reconnectTimer !== null) return;
+  const delay = Math.min(backoff, MAX_BACKOFF_MS) + Math.floor(Math.random() * 400);
+  backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    connect();
+  }, delay);
+}
+
+function connect() {
+  if (!deviceId || !webToken) return;
+  if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) return;
+  if (reconnectTimer !== null) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  connecting = true;
+  presence = false; // never carry live status across a reconnect
+  render();
+
+  const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+  const url = `${scheme}//${location.host}/ws?role=web&deviceId=${encodeURIComponent(deviceId)}`;
+  let ws;
+  try {
+    ws = new WebSocket(url);
+  } catch (_) {
+    connecting = false;
+    scheduleReconnect(false);
+    render();
+    return;
+  }
+  socket = ws;
+
+  ws.addEventListener("open", () => {
+    if (socket !== ws) return;
+    connecting = false;
+    ws.send(JSON.stringify({ v: 1, type: "auth", token: webToken }));
+  });
+
+  ws.addEventListener("message", (event) => {
+    if (socket !== ws) return;
+    let msg;
+    try {
+      msg = JSON.parse(event.data);
+    } catch (_) {
+      return;
+    }
+    handleMessage(msg);
+  });
+
+  ws.addEventListener("close", () => {
+    if (socket !== ws) return;
+    socket = null;
+    connecting = false;
+    presence = false;
+    if (pending) {
+      clearTimeout(pending.timer);
+      pending = null;
+    }
+    scheduleReconnect(false);
+    render();
+  });
+
+  ws.addEventListener("error", () => ws.close());
+}
+
+function handleMessage(msg) {
+  if (!msg || msg.v !== 1 || typeof msg.type !== "string") return;
+
+  switch (msg.type) {
+    case "auth_ok":
+      authIssue = null;
+      render();
+      return;
+    case "auth_error":
+      if (msg.reason === "bad_token" || msg.reason === "unknown_device") {
+        clearTokens();
+        scheduleReconnect(true);
+        if (socket) socket.close();
+        setNotice(null);
+        render();
+      } else {
+        authIssue = msg.reason === "rate_limited" ? "rate_limited" : "timeout";
+        if (socket) socket.close();
+        scheduleReconnect(false);
+        render();
+      }
+      return;
+    case "presence":
+      presence = msg.online === true;
+      if (!presence) playback = "none";
+      clearNotice();
+      render();
+      return;
+    case "state":
+      // Ignore cached or late state while offline so the label never lies.
+      if (presence && (msg.status === "playing" || msg.status === "paused" || msg.status === "none")) {
+        playback = msg.status;
+        clearNotice();
+        render();
+      }
+      return;
+    case "ack":
+      if (!pending || pending.id !== msg.id) return;
+      clearTimeout(pending.timer);
+      pending = null;
+      if (msg.result === "phone_offline") {
+        presence = false;
+        playback = "none";
+        setNotice(null);
+      } else if (msg.result === "no_session") {
+        playback = "none";
+        setNotice(null);
+      } else if (msg.result === "error") {
+        setNotice("Couldn't control phone");
+      } else if (msg.result === "played" || msg.result === "paused") {
+        if (msg.status) playback = msg.status;
+        setNotice(null);
+      } else {
+        // key_sent: keep "Phone online"; wait for the next state.
+        setNotice(null);
+      }
+      render();
+      return;
+    case "error":
+      setNotice("Couldn't control phone");
+      return;
+  }
+}
+
+function tap() {
+  if (!socket || socket.readyState !== WebSocket.OPEN || !presence || pending || authIssue) return;
+  const id = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
+  socket.send(JSON.stringify({ v: 1, type: "toggle", id }));
+  pending = {
+    id,
+    timer: setTimeout(() => {
+      pending = null;
+      setNotice("Phone didn't respond");
+    }, ACK_TIMEOUT_MS),
+  };
+  render();
+}
+
+async function claimCode(raw) {
+  const code = normalizeCode(raw);
+  els.pairError.hidden = true;
+  try {
+    const response = await fetch("/api/pair/claim", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code }),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (response.ok && body.deviceId && body.webToken) {
+      storeTokens(body.deviceId, body.webToken);
+      els.code.value = "";
+      authIssue = null;
+      scheduleReconnect(true);
+      connect();
+      render();
+      return;
+    }
+    const messages = {
+      bad_format: "Enter the 8-character code",
+      invalid_or_expired: "Code invalid or expired",
+      phone_offline: "Phone is offline",
+      rate_limited: "Too many attempts, try again later",
+    };
+    if (body.reason === "rate_limited") authIssue = "rate_limited";
+    els.pairError.textContent = messages[body.reason] || "Couldn't pair";
+    els.pairError.hidden = false;
+    render();
+  } catch (_) {
+    els.pairError.textContent = "Couldn't reach the relay";
+    els.pairError.hidden = false;
+  }
+}
+
+function forgetPhone() {
+  if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ v: 1, type: "logout" }));
+  if (socket) socket.close();
+  socket = null;
+  clearTokens();
+  setNotice(null);
+  scheduleReconnect(true);
+  render();
+}
+
+els.toggle.addEventListener("click", tap);
+els.pairForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  claimCode(els.code.value);
+});
+els.forget.addEventListener("click", forgetPhone);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") scheduleReconnect(true);
+});
+window.addEventListener("online", () => scheduleReconnect(true));
+
+const stored = readStored();
+if (stored) {
+  deviceId = stored.deviceId;
+  webToken = stored.webToken;
+}
+render();
+if (deviceId && webToken) connect();

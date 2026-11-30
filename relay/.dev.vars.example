@@ -1,0 +1,3 @@
+# Copy to .dev.vars for `wrangler dev --local`; never commit the real value.
+# Must be the same value used in android/local.properties -> REGISTRATION_KEY.
+REGISTRATION_KEY=replace-with-a-long-random-string
