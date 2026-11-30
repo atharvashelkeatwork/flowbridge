@@ -4,14 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>Media Bridge</title>
+  <title>FlowBridge — Control Room</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <main>
     <section class="card">
       <div class="card-top" aria-hidden="true"></div>
-      <h1>Media Bridge</h1>
+      <p class="eyebrow">01 / FLOWBRIDGE</p>
+      <h1>Control<br>Room</h1>
 
       <button id="toggle" type="button" disabled>Play</button>
       <p id="status" class="status-badge" role="status" aria-live="polite">Not paired</p>
@@ -21,7 +23,7 @@
         <input id="code" name="code" type="text" inputmode="text" autocomplete="off"
                autocapitalize="characters" spellcheck="false" maxlength="9"
                placeholder="K7M2-Q9X4" required>
-        <button type="submit">Pair</button>
+        <button type="submit">Pair Device</button>
       </form>
       <p id="pair-error" role="alert" hidden></p>
       <button id="forget" type="button" class="link" hidden>Forget this phone</button>

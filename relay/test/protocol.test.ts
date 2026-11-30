@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  ACTIVE_HEARTBEAT_MS,
+  ACTIVE_SILENCE_MS,
   CODE_RE,
+  IDLE_HEARTBEAT_MS,
+  IDLE_SILENCE_MS,
+  RECENT_HEARTBEAT_MS,
+  RECENT_SILENCE_MS,
+  RECENT_WINDOW_MS,
   constantTimeEqual,
   isValidCode,
   isValidDeviceId,
@@ -25,6 +32,7 @@ describe("protocol validation (§6.1)", () => {
     });
     expect(parseClientMessage(JSON.stringify({ v: 1, type: "pair:start" }))).toEqual({ type: "pair:start" });
     expect(parseClientMessage(JSON.stringify({ v: 1, type: "hb" }))).toEqual({ type: "hb" });
+    expect(parseClientMessage(JSON.stringify({ v: 1, type: "active" }))).toEqual({ type: "active" });
     expect(parseClientMessage(JSON.stringify({ v: 1, type: "state", status: "playing" }))).toEqual({ type: "state", status: "playing" });
     expect(parseClientMessage(JSON.stringify({ v: 1, type: "ack", id: DEVICE_ID, result: "paused", status: "paused" }))).toEqual({
       type: "ack", id: DEVICE_ID, result: "paused", status: "paused",
@@ -44,6 +52,14 @@ describe("protocol validation (§6.1)", () => {
     expect(parseClientMessage(JSON.stringify({ v: 1, type: "toggle", id: "nope" }))).toBeNull();
     expect(parseClientMessage(JSON.stringify({ v: 1, type: "auth", token: "short" }))).toBeNull();
     expect(parseClientMessage(JSON.stringify({ v: 1, type: "ack", id: DEVICE_ID, result: "ok" }))).toBeNull();
+  });
+});
+
+describe("adaptive relay timing (approved amendment)", () => {
+  it("uses the approved active/recent/idle ladder", () => {
+    expect([ACTIVE_HEARTBEAT_MS, ACTIVE_SILENCE_MS]).toEqual([10_000, 30_000]);
+    expect([RECENT_HEARTBEAT_MS, RECENT_SILENCE_MS]).toEqual([30_000, 75_000]);
+    expect([IDLE_HEARTBEAT_MS, IDLE_SILENCE_MS, RECENT_WINDOW_MS]).toEqual([120_000, 240_000, 2 * 60 * 60 * 1000]);
   });
 });
 

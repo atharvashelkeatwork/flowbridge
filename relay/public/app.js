@@ -26,6 +26,8 @@ let playback = "none";
 let pending = null; // { id, timer }
 let notice = null; // short-lived status text, e.g. "Phone didn't respond"
 let authIssue = null; // "rate_limited" | "timeout"
+let capacityIssue = false; // relay free-tier capacity exhausted
+let capacityCheckAt = 0;
 let focusOnReady = false; // keyboard users can take control immediately
 
 function readStored() {
@@ -61,6 +63,7 @@ function clearTokens() {
   presence = false;
   playback = "none";
   authIssue = null;
+  capacityIssue = false;
 }
 
 function normalizeCode(raw) {
@@ -77,7 +80,9 @@ function render() {
   let text = "Not paired";
   let enabled = false;
 
-  if (!paired) {
+  if (capacityIssue) {
+    text = "Relay busy, try again shortly";
+  } else if (!paired) {
     text = authIssue === "rate_limited" ? "Too many attempts, try again later" : "Not paired";
   } else if (authIssue === "rate_limited" || authIssue === "timeout") {
     text = "Try again shortly";
@@ -132,6 +137,24 @@ function clearNotice() {
   if (notice === null) return;
   notice = null;
   render();
+}
+
+async function checkCapacity() {
+  const now = Date.now();
+  if (now - capacityCheckAt < 30_000) return;
+  capacityCheckAt = now;
+  try {
+    const response = await fetch("/api/health", { cache: "no-store" });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok && body.reason === "capacity_unavailable") {
+      capacityIssue = true;
+    } else if (response.ok && capacityIssue) {
+      capacityIssue = false;
+    }
+    render();
+  } catch (_) {
+    // Offline is a different state; keep any existing capacity message.
+  }
 }
 
 function scheduleReconnect(reset) {
@@ -199,7 +222,10 @@ function connect() {
     render();
   });
 
-  ws.addEventListener("error", () => ws.close());
+  ws.addEventListener("error", () => {
+    checkCapacity();
+    ws.close();
+  });
 }
 
 function handleMessage(msg) {
@@ -208,6 +234,10 @@ function handleMessage(msg) {
   switch (msg.type) {
     case "auth_ok":
       authIssue = null;
+      capacityIssue = false;
+      if (socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ v: 1, type: "active" }));
+      }
       render();
       return;
     case "auth_error":
@@ -226,7 +256,13 @@ function handleMessage(msg) {
       return;
     case "presence":
       presence = msg.online === true;
-      if (!presence) playback = "none";
+      if (!presence) {
+        playback = "none";
+        if (pending) {
+          clearTimeout(pending.timer);
+          pending = null;
+        }
+      }
       clearNotice();
       render();
       return;
@@ -306,8 +342,10 @@ async function claimCode(raw) {
       invalid_or_expired: "Code invalid or expired",
       phone_offline: "Phone is offline",
       rate_limited: "Too many attempts. Wait 15 minutes before trying a new code.",
+      capacity_unavailable: "Relay busy, try again in a few minutes",
     };
     if (body.reason === "rate_limited") authIssue = "rate_limited";
+    if (body.reason === "capacity_unavailable") capacityIssue = true;
     els.pairError.textContent = messages[body.reason] || "Couldn't pair";
     els.pairError.hidden = false;
     render();
@@ -352,6 +390,7 @@ function resumeConnection() {
     reconnectTimer = null;
   }
   if (!socket || (socket.readyState !== WebSocket.OPEN && socket.readyState !== WebSocket.CONNECTING)) connect();
+  else if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ v: 1, type: "active" }));
   focusToggle();
 }
 

@@ -1,183 +1,187 @@
 :root {
-  color-scheme: light dark;
-  --bg: #f2f4f8;
-  --fg: #16181d;
-  --muted: #5f6570;
-  --accent: #0b63ce;
-  --accent-warm: #ff9900;
-  --danger: #b42318;
-  --panel: #ffffff;
-  --border: #d6dbe4;
-  --status-bg: #eef3fa;
+  color-scheme: dark;
+  --bg: #08080a;
+  --panel: #111114;
+  --fg: #eae6df;
+  --muted: #7a7a82;
+  --line: #26262a;
+  --line-active: #52525b;
+  --accent: #ff4f00;
+  --accent-tint: rgba(255, 79, 0, 0.12);
+  --danger: #ff4f00;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0d1117;
-    --fg: #f2f4f7;
-    --muted: #a6adb8;
-    --accent: #6ea8fe;
-    --accent-warm: #ffb84d;
-    --danger: #ff8a80;
-    --panel: #171b22;
-    --border: #303744;
-    --status-bg: #202733;
-  }
-}
-
-* { box-sizing: border-box; }
-
-html, body { height: 100%; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { min-height: 100%; }
 
 body {
-  margin: 0;
-  background:
-    radial-gradient(circle at 12% 12%, rgb(11 99 206 / 12%), transparent 32rem),
-    radial-gradient(circle at 88% 88%, rgb(255 153 0 / 10%), transparent 28rem),
-    var(--bg);
+  background: var(--bg);
   color: var(--fg);
-  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-family: "JetBrains Mono", "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
   display: grid;
   place-items: center;
+  padding: 24px;
 }
 
-main {
-  padding: 2rem 1rem;
-  width: min(100%, 30rem);
-}
+main { width: min(100%, 34rem); }
 
 .card {
   position: relative;
-  overflow: hidden;
-  width: 100%;
-  padding: 1.75rem 1.5rem 1.5rem;
   background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 1rem;
-  box-shadow: 0 18px 48px rgb(0 0 0 / 14%);
+  border: 1px solid var(--line);
+  padding: 28px 24px 24px;
+  clip-path: polygon(0 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 16px 100%, 0 calc(100% - 16px));
+}
+
+.card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border: 1px solid var(--line-active);
+  clip-path: polygon(0 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 16px 100%, 0 calc(100% - 16px));
 }
 
 .card-top {
   position: absolute;
-  inset: 0 0 auto;
-  height: 5px;
-  background: linear-gradient(90deg, var(--accent), var(--accent-warm));
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--accent);
+}
+
+.eyebrow {
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  margin-bottom: 12px;
 }
 
 h1 {
-  margin: 0 0 1.25rem;
-  font-size: 1.25rem;
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  font-family: "Instrument Serif", "Bodoni Moda", "Playfair Display", Georgia, serif;
+  font-size: clamp(2.4rem, 7vw, 4rem);
+  line-height: 0.95;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  margin-bottom: 24px;
 }
 
 #toggle {
   width: 100%;
   min-height: 7rem;
-  border: 0;
-  border-radius: 0.9rem;
-  background: var(--accent);
-  color: #fff;
-  font-size: 2.5rem;
-  font-weight: 700;
+  border: 1px solid var(--accent);
+  background: var(--accent-tint);
+  color: var(--fg);
+  font-family: "JetBrains Mono", "IBM Plex Mono", monospace;
+  font-size: 2rem;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
   cursor: pointer;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
 }
 
-@media (prefers-color-scheme: dark) {
-  #toggle { color: #0d1117; }
+#toggle:hover:not(:disabled) { background: rgba(255, 79, 0, 0.18); }
+#toggle:disabled {
+  opacity: 0.35;
+  cursor: default;
+  border-color: var(--line-active);
+  background: transparent;
+  color: var(--muted);
 }
-
-#toggle:focus-visible,
-#code:focus-visible,
-#pair-form button:focus-visible,
-.link:focus-visible {
-  outline: 3px solid var(--accent-warm);
+#toggle:focus-visible, #code:focus-visible, #pair-form button:focus-visible, .link:focus-visible {
+  outline: 1px solid var(--accent);
   outline-offset: 3px;
 }
 
-#toggle:disabled {
-  opacity: 0.45;
-  cursor: default;
-  box-shadow: none;
-}
-
 #status {
-  margin: 1rem auto 0;
-  padding: 0.35rem 0.9rem;
-  display: table;
-  min-height: 1.5rem;
-  color: var(--fg);
-  background: var(--status-bg);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  font-size: 0.9375rem;
-  font-weight: 600;
+  margin-top: 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
   text-align: center;
 }
+#status::before { content: "02 / STATUS  "; color: var(--accent); }
 
 #pair-form {
   display: grid;
-  gap: 0.75rem;
-  width: 100%;
-  margin-top: 1.25rem;
-  padding: 1rem;
-  border: 1px solid var(--border);
-  border-radius: 0.75rem;
+  gap: 12px;
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
 }
-
 #pair-form[hidden], #pair-error[hidden], #forget[hidden] { display: none; }
 
-#pair-form label { font-size: 0.875rem; color: var(--muted); }
+#pair-form label {
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
 
 #code {
   width: 100%;
-  padding: 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 0.5rem;
-  background: var(--status-bg);
+  padding: 14px 12px;
+  border: 1px solid var(--line-active);
+  background: var(--bg);
   color: var(--fg);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-  font-size: 1.5rem;
-  font-weight: 700;
+  font-family: "JetBrains Mono", "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 1.75rem;
+  font-weight: 500;
   font-feature-settings: "zero" 1;
   font-variant-ligatures: none;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.16em;
   text-align: center;
   text-transform: uppercase;
 }
-
-#code::placeholder { color: var(--muted); opacity: 0.75; }
+#code::placeholder { color: #4a4a52; }
 
 #pair-form button {
-  padding: 0.75rem;
-  border: 0;
-  border-radius: 0.5rem;
+  padding: 14px;
+  border: 1px solid var(--accent);
   background: var(--accent);
-  color: #fff;
-  font-size: 1rem;
-  font-weight: 600;
+  color: #08080a;
+  font-family: "JetBrains Mono", "IBM Plex Mono", monospace;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
   cursor: pointer;
-}
-
-@media (prefers-color-scheme: dark) {
-  #pair-form button { color: #0d1117; }
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
 }
 
 #pair-error {
-  margin: 0.75rem 0 0;
-  color: var(--danger);
+  margin-top: 12px;
+  color: var(--accent);
+  font-size: 12px;
+  letter-spacing: 0.06em;
   text-align: center;
-  font-size: 0.9375rem;
 }
 
 .link {
   display: block;
-  margin: 1rem auto 0;
+  margin: 18px auto 0;
   border: 0;
   background: none;
   color: var(--muted);
-  text-decoration: underline;
+  font-family: inherit;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  text-decoration: none;
+  border-bottom: 1px solid var(--line-active);
   cursor: pointer;
-  font-size: 0.875rem;
+}
+.link:hover { color: var(--fg); border-color: var(--accent); }
+
+@media (max-width: 480px) {
+  body { padding: 12px; }
+  .card { padding: 24px 16px 20px; }
+  #toggle { min-height: 6rem; font-size: 1.6rem; }
 }

@@ -11,6 +11,19 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+// Durable Object quota failures are surfaced as one clear client-facing state.
+// The raw Cloudflare message is never returned or logged (spec §8.6).
+function isCapacityError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /exceeded allowed volume|durable objects?.*free tier|quota/i.test(message);
+}
+
+function capacityUnavailable(host: string): Response {
+  const response = json({ reason: "capacity_unavailable" }, 503);
+  response.headers.set("Retry-After", "300");
+  return withSecurityHeaders(response, host);
+}
+
 // Applied to every non-101 response. The exact host is known at runtime, so
 // CSP does not need a placeholder or a wildcard (spec §8.1).
 function withSecurityHeaders(response: Response, host: string): Response {
@@ -72,6 +85,20 @@ export default {
         return withSecurityHeaders(json({ reason: result.reason }, status), host);
       }
 
+      // Browser WebSocket errors do not expose the handshake status, so the
+      // site uses this one lightweight check to distinguish quota exhaustion
+      // from an ordinary offline phone/network failure.
+      if (path === "/api/health") {
+        if (request.method !== "GET") return withSecurityHeaders(new Response("Method Not Allowed", { status: 405 }), host);
+        try {
+          await env.DIRECTORY.get(env.DIRECTORY.idFromName("global")).health();
+          return withSecurityHeaders(json({ ok: true }), host);
+        } catch (error) {
+          if (isCapacityError(error)) return capacityUnavailable(host);
+          return withSecurityHeaders(json({ ok: false }, 503), host);
+        }
+      }
+
       if (request.method === "GET" || request.method === "HEAD") {
         try {
           return withSecurityHeaders(await env.ASSETS.fetch(request), host);
@@ -82,7 +109,8 @@ export default {
       }
 
       return withSecurityHeaders(new Response("Not Found", { status: 404 }), host);
-    } catch {
+    } catch (error) {
+      if (isCapacityError(error)) return capacityUnavailable(host);
       return withSecurityHeaders(new Response("Internal Server Error", { status: 500 }), host);
     }
   },

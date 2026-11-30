@@ -49,10 +49,10 @@ JSON is handled with the platform `org.json` classes. `androidx.security:securit
 - Human prerequisites (Cloudflare login + secret, JDK/SDK install, phone debugging and permissions) are the human's responsibility per spec §11.
 - Android build verified 2026-11-29: `./gradlew assembleDebug` succeeds with the pinned Gradle 9.6.0 wrapper, JDK 21, SDK platform 36 + build-tools 36.0.0 + platform-tools 37.0.3, and compile platform 37.2.
 - `androidx.core:core(-ktx):1.19.1` and `okhttp-android:5.5.1` require compileSdk 37; `targetSdk` remains 36.
-- OkHttp 5.5.1 `pingInterval` takes `kotlin.time.Duration`; the phone heartbeat uses `30.seconds` (spec §7.6).
+- OkHttp 5.5.1 `pingInterval` takes `kotlin.time.Duration`; Phase 5 uses a client built from the current ladder interval (`intervalMs.milliseconds`) and app heartbeats follow the relay `config` message (spec §7.6).
 - Media callbacks use framework `android.media.session.MediaController.Callback` per spec §7.4/§7.5; Keystore uses `KeyProperties.KEY_ALGORITHM_AES` and `javax.crypto.SecretKey`.
 - POSIX `android/gradlew` was added from the pinned Gradle 9.6.0 distribution and made executable; `Chat With OpenCode` is ignored.
-- Git repository initialized on `main` with origin `git@github.com:atharvashelkeatwork/phone-media-control.git`; Phase 0 committed after verification. No push without a separate request.
+- Git repository initialized on `main`; Phase 0 committed after verification. Phase 5 renames the GitHub repo to `flowbridge` (origin `git@github.com:atharvashelkeatwork/flowbridge.git`) while keeping the Cloudflare Worker name/URL and Android `applicationId` unchanged.
 - Relay deployed 2026-11-29 to `https://media-bridge-relay.atharvashelkeatwork.workers.dev` with Wrangler 4.168.0. Initial version ID `b1753622-4566-429e-8c42-522c8c1ddcac`; final Phase 1 version ID `ade5756b-9dff-4f64-b632-5e0d847a1c34` after the web-session eviction fix.
 - `workers.dev` was enabled by default because it is not explicit in `wrangler.toml`; no custom domain is used.
 - Cloudflare rejects client-supplied `CF-Connecting-IP` with 403 before the Worker runs. The e2e harness therefore runs functional tests against the deployed Worker with Cloudflare's real client IP, and per-IP/global rate-limit tests against `wrangler dev --local` with `SIMULATE_IP=1`.
@@ -80,3 +80,19 @@ JSON is handled with the platform `org.json` classes. `androidx.security:securit
 - Human-approved Phase 4 UX follow-up. The Play/Pause button now refocuses after every ack/timeout so repeated Space presses keep working. Pairing input uppercases, maps O/I/L to 0/1, inserts a dash after four characters, caps at eight code characters, and uses a monospace font with slashed zero.
 - Both website and APK now use console-style cards, section headers, accent bars, and clearer status/color treatment without new dependencies. APK permission buttons hide once granted, and the pairing section stays hidden until notifications, notification access, and battery optimization are satisfied.
 - Website redeployed 2026-11-29 as Worker version `0b12a912-2977-43d4-85eb-07b3c79e6d09` (index.html, style.css, app.js). `npm run test:website` passes locally and deployed; `./gradlew assembleDebug` and `npm run test:phone` pass.
+
+## Phase 5 hardening verification (2026-11-30)
+
+- Local verification only was run first to keep Cloudflare usage minimal while the service is in use. `npm run typecheck` passes; `vitest run` is 10/10 after adding explicit active/recent/idle ladder constant checks.
+- `npm run test:website` passes: FlowBridge title/favicon, BLACKPRINT assets, capacity row, all status rows, toggle/keyboard focus, and visibilitychange reconnect.
+- `npm run test:phone` passes: FlowBridge app name/adaptive launcher icon, APK presence, 30-minute idle auto-stop contract, `never auto-stop while playing`, Resume notification/action, `pair:claimed`, adaptive heartbeat wiring, and live revoke/rotate/reconnect frames.
+- `./gradlew assembleDebug` passes with pinned Gradle 9.6.0 / JDK 21 / SDK platform 36 + build-tools 36.0.0; debug APK remains local-only and embeds the registration key by design.
+- Clean-state local e2e (`SIMULATE_IP=1 SKIP_ALARM_TESTS=1 RELAY_URL=http://127.0.0.1:8787 npm test`): 18 passed, 0 failed, 2 skipped. The two skipped tests are Durable Object alarm timing checks; `wrangler dev --local` does not fire those alarms (already documented above). Deployed alarm acceptance from Phase 1 remains valid: the alarm code path is unchanged, and Phase 5 only selects the silence deadline from the verified `config` ladder.
+- The e2e ladder test now observes `config` values directly after web presence: active `10 s / 30 s` and recent `30 s / 75 s`, with idle `120 s / 240 s` covered by unit constants. The test harness no longer consumes the config frame that later assertions need.
+- Local rate-limit tests pass from reset Durable Object state. The global-cap test now accepts an already-active hourly counter because the singleton Directory keeps its counter across local runs.
+- Capacity handling verified locally: `/api/health` returns `{ "ok": true }` normally, quota-shaped errors become generic `503 { "reason": "capacity_unavailable" }` with `Retry-After`, and raw Cloudflare diagnostics are never returned or logged.
+- FlowBridge branding/logo applied to the website, favicon, README asset, Android display name, launcher/adaptive icon, notification icon, channel and titles. Cloudflare Worker name/URL, Durable Object bindings and Android `applicationId` are unchanged.
+- GitHub repo renamed to `atharvashelkeatwork/flowbridge`; `origin` updated automatically by `gh repo rename`. Cloudflare Worker name/URL stayed `media-bridge-relay`.
+- Phase 5 committed as `da9f3f4` after local acceptance passed.
+- Phase 5 deployed 2026-11-30 as Worker version `95cf9c59-0118-4f48-9582-5ef3a5890ec6` with Wrangler 4.168.0. Only one deploy was run.
+- One short deployed smoke check passed: `/api/health`, FlowBridge page title, `/favicon.svg`, and one phone WebSocket `auth_ok` + `config(recent)`. No `wrangler tail` and no repeated production WS probes were used.

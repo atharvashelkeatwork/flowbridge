@@ -2,7 +2,7 @@
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="?android:attr/windowBackground"
+    android:background="@color/bg"
     android:clipToPadding="false"
     android:fillViewport="true">
 
@@ -13,34 +13,40 @@
         android:paddingStart="20dp"
         android:paddingTop="20dp"
         android:paddingEnd="20dp"
-        android:paddingBottom="32dp"
-        android:gravity="center_horizontal">
+        android:paddingBottom="32dp">
 
         <View
             android:layout_width="match_parent"
-            android:layout_height="6dp"
+            android:layout_height="2dp"
             android:background="@drawable/top_accent"
             android:layout_marginBottom="16dp" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="@string/app_name"
-            android:textSize="28sp"
+            android:text="01 / FLOWBRIDGE"
+            android:textSize="11sp"
             android:textStyle="bold"
-            android:layout_marginBottom="4dp" />
+            android:letterSpacing="0.14"
+            android:fontFamily="monospace"
+            android:textColor="@color/muted_text"
+            android:layout_marginBottom="8dp" />
 
         <TextView
-            style="@style/BodyText"
-            android:text="Control media from any browser"
-            android:textColor="@color/muted_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="PHONE\nRELAY"
+            android:textSize="40sp"
+            android:fontFamily="serif"
+            android:letterSpacing="0.03"
+            android:textColor="@color/text_primary"
             android:layout_marginBottom="20dp" />
 
         <LinearLayout style="@style/SectionCard">
             <TextView
                 style="@style/SectionLabel"
                 android:layout_marginTop="0dp"
-                android:text="Setup" />
+                android:text="02 / SETUP" />
 
             <TextView
                 android:id="@+id/checklist"
@@ -50,20 +56,17 @@
             <Button
                 android:id="@+id/notificationPermission"
                 style="@style/PrimaryButton"
-                android:text="Allow notifications"
-                android:textAllCaps="false" />
+                android:text="Allow notifications" />
 
             <Button
                 android:id="@+id/notificationAccess"
                 style="@style/PrimaryButton"
-                android:text="Enable notification access"
-                android:textAllCaps="false" />
+                android:text="Enable notification access" />
 
             <Button
                 android:id="@+id/battery"
                 style="@style/PrimaryButton"
-                android:text="Disable battery optimization"
-                android:textAllCaps="false" />
+                android:text="Disable battery optimization" />
         </LinearLayout>
 
         <LinearLayout
@@ -74,7 +77,7 @@
             <TextView
                 style="@style/SectionLabel"
                 android:layout_marginTop="0dp"
-                android:text="Pairing" />
+                android:text="03 / PAIRING" />
 
             <TextView
                 android:id="@+id/code"
@@ -82,10 +85,12 @@
                 android:layout_height="wrap_content"
                 android:background="@drawable/code_background"
                 android:gravity="center"
+                android:padding="16dp"
                 android:letterSpacing="0.12"
-                android:text="No code yet"
+                android:fontFamily="monospace"
+                android:text="NO CODE YET"
                 android:textColor="@color/code_text"
-                android:textSize="44sp"
+                android:textSize="40sp"
                 android:textStyle="bold"
                 android:layout_marginTop="4dp"
                 android:layout_marginBottom="4dp" />
@@ -96,40 +101,39 @@
                 android:gravity="center"
                 android:text="Tap New code to pair a browser"
                 android:textColor="@color/muted_text"
-                android:textSize="16sp" />
+                android:textSize="13sp" />
 
             <Button
                 android:id="@+id/newCode"
                 style="@style/PrimaryButton"
+                android:background="@drawable/button_accent"
+                android:textColor="@color/accent"
                 android:text="New code"
-                android:textAllCaps="false"
                 android:layout_marginTop="12dp" />
 
             <Button
                 android:id="@+id/revoke"
                 style="@style/PrimaryButton"
-                android:text="Revoke web sessions"
-                android:textAllCaps="false" />
+                android:text="Revoke web sessions" />
 
             <Button
                 android:id="@+id/reset"
                 style="@style/PrimaryButton"
-                android:text="Reset pairing"
-                android:textAllCaps="false" />
+                android:text="Reset pairing" />
         </LinearLayout>
 
         <LinearLayout style="@style/SectionCard">
             <TextView
                 style="@style/SectionLabel"
                 android:layout_marginTop="0dp"
-                android:text="Debug" />
+                android:text="04 / DEBUG" />
 
             <TextView
                 android:id="@+id/debug"
                 style="@style/BodyText"
                 android:text="Debug: connecting…"
                 android:textColor="@color/muted_text"
-                android:textSize="15sp" />
+                android:textSize="13sp" />
         </LinearLayout>
     </LinearLayout>
 </ScrollView>

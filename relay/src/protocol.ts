@@ -6,6 +6,13 @@ export const MAX_FRAME_BYTES = 2048;
 export const AUTH_TIMEOUT_MS = 10_000;
 export const SILENCE_TIMEOUT_MS = 75_000;
 export const HEARTBEAT_MS = 30_000;
+export const ACTIVE_HEARTBEAT_MS = 10_000;
+export const ACTIVE_SILENCE_MS = 30_000;
+export const RECENT_HEARTBEAT_MS = 30_000;
+export const RECENT_SILENCE_MS = 75_000;
+export const IDLE_HEARTBEAT_MS = 120_000;
+export const IDLE_SILENCE_MS = 240_000;
+export const RECENT_WINDOW_MS = 2 * 60 * 60 * 1000;
 export const ACK_TIMEOUT_MS = 3_000;
 export const SESSION_MAX_AGE_MS = 180 * 24 * 60 * 60 * 1000;
 export const MAX_SOCKET_MESSAGES = 30;
@@ -41,16 +48,19 @@ export type ClientMessage =
   | { type: "rotate"; newToken: string }
   | { type: "revoke_web" }
   | { type: "toggle"; id: string }
+  | { type: "active" }
   | { type: "logout" };
 
 export type ServerMessage =
   | { v: 1; type: "auth_ok"; role: Role; serverTime: number }
   | { v: 1; type: "auth_error"; reason: AuthReason }
   | { v: 1; type: "pair:code"; code: string; expiresInSec: number }
+  | { v: 1; type: "pair:claimed" }
   | { v: 1; type: "presence"; online: boolean }
   | { v: 1; type: "state"; status: PlaybackStatus }
   | { v: 1; type: "toggle"; id: string; issuedAt: number }
   | { v: 1; type: "ack"; id: string; result: AckResult; status?: PlaybackStatus }
+  | { v: 1; type: "config"; hbMs: number; silenceMs: number; mode: "active" | "recent" | "idle" }
   | { v: 1; type: "rotate_ok" }
   | { v: 1; type: "revoke_web_ok" }
   | { v: 1; type: "error"; reason: string };
@@ -102,6 +112,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case "pair:start":
     case "hb":
     case "revoke_web":
+    case "active":
     case "logout":
       return onlyKeys(obj, []) ? ({ type: obj.type } as ClientMessage) : null;
     case "state": {

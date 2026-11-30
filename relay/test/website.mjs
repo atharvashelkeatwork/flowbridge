@@ -267,16 +267,22 @@ async function getCode(phone) {
 }
 
 async function checkAssets() {
-  assert.match(CSS_SOURCE, /prefers-color-scheme/, "CSS respects light/dark mode");
-  assert.match(CSS_SOURCE, /ui-monospace/, "code input uses a monospace font");
+  assert.match(CSS_SOURCE, /color-scheme:\s*dark/, "BLACKPRINT dark theme");
+  assert.match(CSS_SOURCE, /#08080A/i, "obsidian background");
+  assert.match(CSS_SOURCE, /#FF4F00/i, "signal accent");
+  assert.match(CSS_SOURCE, /ui-monospace|JetBrains Mono/, "code input uses a monospace font");
   assert.match(CSS_SOURCE, /"zero" 1/, "code input enables slashed zero");
+  assert.match(HTML_SOURCE, /<title>FlowBridge/, "FlowBridge title");
+  assert.match(HTML_SOURCE, /rel="icon" href="\/favicon\.svg"/, "FlowBridge favicon");
   assert.match(HTML_SOURCE, /autocapitalize="characters"/, "code input autocapitalizes");
   assert.doesNotMatch(HTML_SOURCE, /<script(?![^>]*\bsrc=)[^>]*>/i, "no inline scripts");
+  assert.match(readFileSync(new URL("../public/app.js", import.meta.url), "utf8"), /\/api\/health/, "clear capacity state");
 
   for (const [path, needle] of [
     ["/", 'id="toggle"'],
     ["/app.js", "visibilitychange"],
-    ["/style.css", "prefers-color-scheme"],
+    ["/style.css", "#08080a"],
+    ["/favicon.svg", "#FF4F00"],
   ]) {
     const response = await fetch(new URL(path, BASE));
     assert.equal(response.status, 200, `GET ${path}`);
@@ -314,6 +320,7 @@ async function checkStatusRows(phone, code) {
     () => site.sockets.find((s) => s.outbox.some((m) => m.type === "auth")),
     "website auth frame",
   );
+  await waitFor(() => siteSocket.outbox.some((m) => m.type === "active"), "website active frame after auth_ok");
   await waitFor(() => site.els.status.textContent === "No media playing", "online/none row");
   assertRow(site, "No media playing", "Play", true);
 
@@ -432,6 +439,15 @@ function checkAuthErrorRows(stored) {
   }
 }
 
+async function checkCapacityRow(stored) {
+  const noTimers = { setTimeout: () => 0, clearTimeout: () => {} };
+  const site = createWebsite({ stored, WebSocketClass: StubWebSocket, timers: noTimers });
+  site.setFetch(async () => ({ ok: false, status: 503, json: async () => ({ reason: "capacity_unavailable" }) }));
+  site.sockets[0]._emit("error", {});
+  await waitFor(() => site.els.status.textContent === "Relay busy, try again shortly", "capacity row");
+  assertRow(site, "Relay busy, try again shortly", "Play", false);
+}
+
 async function run() {
   await checkAssets();
   const phone = await registerPhone();
@@ -441,6 +457,7 @@ async function run() {
     site = await checkStatusRows(phone, code);
     const stored = JSON.parse(site.storage.get("media-bridge"));
     checkAuthErrorRows(stored);
+    await checkCapacityRow(stored);
   } finally {
     phone.ws.close();
     for (const ws of site?.sockets ?? []) {

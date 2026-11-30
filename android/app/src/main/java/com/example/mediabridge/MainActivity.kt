@@ -63,12 +63,15 @@ class MainActivity : AppCompatActivity(), PhoneUi {
             }
         }
         findViewById<Button>(R.id.newCode).setOnClickListener {
+            ServiceBus.noteUserActivity()
             ServiceBus.relay?.sendPairStart() ?: debug("Service is connecting; try again")
         }
         findViewById<Button>(R.id.revoke).setOnClickListener {
+            ServiceBus.noteUserActivity()
             ServiceBus.relay?.sendRevokeWeb() ?: debug("Service is connecting; try again")
         }
         findViewById<Button>(R.id.reset).setOnClickListener {
+            ServiceBus.noteUserActivity()
             val relay = ServiceBus.relay
             if (relay == null) {
                 debug("Service is connecting; try again")
@@ -90,6 +93,7 @@ class MainActivity : AppCompatActivity(), PhoneUi {
         super.onResume()
         BridgeBus.ui = this
         refreshChecklist()
+        ServiceBus.noteUserActivity()
     }
 
     override fun onPause() {
@@ -150,6 +154,13 @@ class MainActivity : AppCompatActivity(), PhoneUi {
         expiresAt = System.currentTimeMillis() + expiresInSec * 1000L
         codeView.text = code.chunked(4).joinToString("-")
         startCountdown()
+    }
+
+    override fun onPairClaimed() {
+        stopCountdown()
+        currentCode = null
+        codeView.text = "Paired"
+        countdownView.text = "Browser paired successfully"
     }
 
     override fun onDebug(message: String) = debug(message)

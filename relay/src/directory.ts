@@ -51,6 +51,12 @@ export class Directory extends DurableObject<Env> {
     return this.ctx.storage.sql;
   }
 
+  /** Read-only DO probe used by /api/health; writes nothing. */
+  async health(): Promise<{ ok: true }> {
+    this.sql.exec("SELECT 1").toArray();
+    return { ok: true };
+  }
+
   private purge(now: number): void {
     this.sql.exec("DELETE FROM pair_codes WHERE expires_at < ?", now - HOUR_MS);
     this.sql.exec("DELETE FROM claim_attempts WHERE window_start < ? AND locked_until <= ?", now - HOUR_MS, now);

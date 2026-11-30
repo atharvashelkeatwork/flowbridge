@@ -129,7 +129,7 @@ Relay-to-client messages: `auth_ok`, `auth_error`, `pair:code`, `presence`, `rot
 2. **Phone connects** to `wss://<host>/ws?role=phone&deviceId=<uuid>` and sends `auth`.
    - Room has no stored phone token hash: the `auth` must include a valid `registrationKey`. The relay stores `SHA-256(phoneToken)` and accepts (trust-on-first-use, gated by the registration key).
    - Otherwise: compare hashes; mismatch yields `auth_error` and close 4401.
-3. **Phone requests a code:** sends `pair:start`. The Room asks the Directory to create a code for this `deviceId` (this invalidates any previous code for the device). The phone receives `pair:code` with `expiresInSec: 300` and shows the code in large text as `K7M2-Q9X4` with a countdown computed from `expiresInSec` (not a wall-clock timestamp). The phone must be online and authenticated to get a code.
+3. **Phone requests a code:** sends `pair:start`. The Room asks the Directory to create a code for this `deviceId` (this invalidates any previous code for the device). The phone receives `pair:code` with `expiresInSec: 300` and shows the code in large text as `K7M2-Q9X4` with a countdown computed from `expiresInSec` (not a wall-clock timestamp). The phone must be online and authenticated to get a code. When the code is claimed, the Room sends `pair:claimed` and the phone stops the countdown and shows "Paired".
 4. **Website claims** with `POST /api/pair/claim` and body `{"code":"K7M2Q9X4"}`. The page normalizes input first: uppercase, strip spaces and hyphens, map `O`→`0` and `I`/`L`→`1`.
 5. **Directory validates:**
    - applies rate limits (§8.5);
@@ -164,7 +164,7 @@ Relay-to-client messages: `auth_ok`, `auth_error`, `pair:code`, `presence`, `rot
 - Every message has `"v":1` and a `"type"`. Unknown `type`, bad JSON or schema violation: close 4400.
 - Per-socket rate limit: max 30 messages per 10 s (simple counter in the socket attachment): close 4429. The phone also debounces `state` pushes (§7.5), so rapid track skipping must never trip this limit.
 - Close codes: 4400 bad message, 4401 auth failed or timeout, 4409 replaced by a newer connection, 4429 rate limited.
-- There are **no app-level `ping`/`pong` messages**. Liveness is the phone's `hb` plus a relay alarm (§8.4).
+- There are **no app-level `ping`/`pong` messages**. Liveness is the phone's `hb` plus a relay alarm (§8.4). The website may send `active` to report user presence; it is not a keepalive.
 
 ### 6.2 Messages
 
@@ -183,8 +183,10 @@ Relay-to-client messages: `auth_ok`, `auth_error`, `pair:code`, `presence`, `rot
 {"v":1,"type":"pair:start"}
 // Relay -> phone
 {"v":1,"type":"pair:code","code":"K7M2Q9X4","expiresInSec":300}
+// Relay -> phone after a browser claims the code
+{"v":1,"type":"pair:claimed"}
 
-// Phone -> relay: heartbeat, every 30 s while authenticated
+// Phone -> relay: heartbeat, at the current ladder interval
 {"v":1,"type":"hb"}
 
 // Phone -> relay -> web: playback status. Sent on every change AND right after every auth_ok.
@@ -194,6 +196,8 @@ Relay-to-client messages: `auth_ok`, `auth_error`, `pair:code`, `presence`, `rot
 {"v":1,"type":"toggle","id":"3f1c..."}
 // Relay -> phone (relay adds issuedAt, its own clock in ms)
 {"v":1,"type":"toggle","id":"3f1c...","issuedAt":1790000001234}
+// Relay -> phone when activity mode changes
+{"v":1,"type":"config","hbMs":10000,"silenceMs":30000,"mode":"active"}
 
 // Phone -> relay -> web: result of that toggle
 {"v":1,"type":"ack","id":"3f1c...","result":"paused","status":"paused"}
@@ -210,6 +214,7 @@ Relay-to-client messages: `auth_ok`, `auth_error`, `pair:code`, `presence`, `rot
 {"v":1,"type":"revoke_web"}                              -> {"v":1,"type":"revoke_web_ok"}
 
 // Web -> relay
+{"v":1,"type":"active"}
 {"v":1,"type":"logout"}
 
 // Relay -> any
@@ -280,8 +285,10 @@ Show each item as done or not done, re-checked on every `onResume`.
 - `MediaStateObserver` registers `OnActiveSessionsChangedListener` and a `MediaController.Callback` on each active controller. Debounce about 300 ms and send `state` only when the value changes, **including changes made on the phone itself**. It also sends the current `state` immediately after every `auth_ok`.
 
 ### 7.6 Connection and reliability
-- OkHttp client with `pingInterval(30s)` for dead-socket detection on the phone side.
-- App-level `hb` every 30 s while authenticated.
+- OkHttp client with `pingInterval` set to the current heartbeat interval for dead-socket detection on the phone side.
+- App-level `hb` at the current interval while authenticated. Intervals follow the activity ladder (approved amendment): **active** = 10 s, **recent** = 30 s for 2 hours after last activity, **idle** = 120 s after 2 hours. The phone starts in **active** on connect and updates when the relay sends `config`.
+- An authenticated/visible website socket puts the Room in **active**; any later user activity (phone foreground/open, website `active`, toggle, auth, pair/reset) keeps it in the 2-hour **recent** window. Both roles report activity with `active`; the relay stores `last_activity_ms` and sends `config` to the phone when the mode changes.
+- **30-minute idle auto-stop (Option A, approved):** stop the foreground service/WS only when playback is `paused` or `none`. Reset the timer on toggle, playback state change, app foreground/Resume, successful reconnect, pair/reset action and `pair:claimed`. Do not count heartbeats, failed reconnects, or a merely connected web tab. Never stop while `playing`; show a Resume notification and restart on Resume/app open.
 - Reconnect with exponential backoff 1 s → 2 → 4 → … capped at 60 s, plus jitter; reset on success; re-send `auth` on every connect.
 - Register a `ConnectivityManager.NetworkCallback`: on any network change or availability, reconnect immediately (reset backoff). This handles Wi-Fi to cellular switches.
 - If a second phone socket authenticates, the relay closes the older one with 4409. The phone must not fight back by reconnecting in a loop after receiving 4409; it waits 60 s.
@@ -296,6 +303,7 @@ Show each item as done or not done, re-checked on every `onResume`.
 - `GET /` and static files: served by the assets binding (free, unlimited).
 - `GET /ws`: validate query (`role` in `phone|web`, `deviceId` is a UUID), then forward to `Room` DO `idFromName(deviceId)`.
 - `POST /api/pair/claim`: validate body, then call `Directory` DO (singleton `idFromName("global")`) with the IP from `CF-Connecting-IP`.
+- `GET /api/health` (approved amendment): read-only DO probe used by the website after a WebSocket handshake error. Returns `{ "ok": true }` or a generic `503 { "reason": "capacity_unavailable" }` with `Retry-After`; never returns raw Cloudflare error text.
 - Everything else: 404.
 - Security headers on static files via `public/_headers` (or set in the Worker if assets pass through it): `Content-Security-Policy: default-src 'self'; connect-src 'self' wss://<host>; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`. No third-party scripts anywhere.
 
@@ -347,17 +355,19 @@ CREATE TABLE IF NOT EXISTS web_sessions (
 - `auth`: phone checks hash or registers (needs `REGISTRATION_KEY` match when no hash exists); web checks `web_sessions`: if the session exists but `now - last_used_at > 180 days` it is deleted and the result is `auth_error` with `bad_token`; otherwise `last_used_at` is updated. To keep the window truly sliding for a browser left open, also update `last_used_at` when that session sends a `toggle`, throttled to at most one write per hour per session. A web connect to a Room with no `phone_token_hash` is rejected with `unknown_device`.
 - A second authenticated phone socket closes the older with 4409.
 - Phone online means at least one socket tagged `phone` whose attachment says `authed: true` **and** whose `readyState` is `OPEN`. `getWebSockets()` can still return sockets that are closing, so `webSocketClose`/`webSocketError` must first set the attachment to `authed: false` and then recompute presence. Broadcast `presence` to web sockets whenever it changes. New web sockets get `presence` after `auth_ok`, and cached `last_status` **only if the phone is online**; when it is offline the relay omits cached state so a stale Play/Pause label is never shown.
-- `toggle` (web): if the phone is offline, reply `ack {result:"phone_offline"}`; otherwise forward with `issuedAt`.
+- `toggle` (web): if the phone is offline, reply `ack {result:"phone_offline"}`; otherwise forward with `issuedAt`. Marks activity.
+- `active` (phone or web): marks activity and may return `config` to the phone. Sent on web connect/auth, when the tab becomes visible, and on phone foreground/Resume/reconnect/pair/reset actions. It is not a keepalive.
 - `state` (phone): save to `meta.last_status`, forward to all web sockets. `ack` (phone): forward to all web sockets.
-- RPC methods for the Directory and Worker: `mintWebSession()` (fails if the phone is offline; evicts the oldest session beyond 5) and nothing else.
+- RPC methods for the Directory and Worker: `mintWebSession()` (fails if the phone is offline; evicts the oldest session beyond 5) and nothing else. On successful mint, the Room sends `pair:claimed` to the phone so the pairing UI clears the countdown.
 - `rotate`: replace `phone_token_hash`, delete all web sessions, close web sockets, reply `rotate_ok`. `revoke_web`: delete all web sessions, close web sockets, reply `revoke_web_ok`. `logout`: delete that session, close the socket.
 
 ### 8.4 Heartbeat and offline detection (single housekeeping alarm)
-- A Durable Object has only **one** alarm, so never set it to a fixed offset. Use one helper, `scheduleNextAlarm()`, called after every event that changes a deadline (socket connect, successful auth, phone `hb`, close, `alarm()` itself). It computes the **earliest pending deadline** across: each unauthenticated socket's `connectedAt + 10 s`, and `last_seen_ms + 75 s` while a phone socket is authed. It then calls `setAlarm(earliest)`, or `deleteAlarm()` if nothing is pending.
-- The phone's `hb` (and any phone message) updates `meta.last_seen_ms`, then calls `scheduleNextAlarm()`.
-- `alarm()` is a single `housekeeping()` that: closes unauthenticated sockets older than 10 s with 4401; if a phone socket is present and `now - last_seen_ms >= 75 s`, closes it and broadcasts `presence: false`; then calls `scheduleNextAlarm()`.
+- A Durable Object has only **one** alarm, so never set it to a fixed offset. Use one helper, `scheduleNextAlarm()`, called after every event that changes a deadline (socket connect, successful auth, phone `hb`, close, activity, `alarm()` itself). It computes the **earliest pending deadline** across: each unauthenticated socket's `connectedAt + 10 s`, and `last_seen_ms + silenceMs` while a phone socket is authed. It then calls `setAlarm(earliest)`, or `deleteAlarm()` if nothing is pending.
+- Activity ladder (approved amendment): **active** 10 s heartbeat / 30 s silence while an authenticated web socket is present; **recent** 30 s / 75 s for 2 hours after `last_activity_ms`; **idle** 120 s / 240 s after 2 hours. `last_activity_ms` updates on phone auth, phone `active` (foreground/Resume/reconnect/pair/reset), web auth, web `active` (auth/visible tab), and toggle.
+- The phone's `hb` (and any phone message) updates `meta.last_seen_ms`, then calls `scheduleNextAlarm()`. When mode changes, relay sends `config {hbMs, silenceMs, mode}` to the phone.
+- `alarm()` is a single `housekeeping()` that: closes unauthenticated sockets older than 10 s with 4401; if a phone socket is present and `now - last_seen_ms >= silenceMs(mode)`, closes it and broadcasts `presence: false`; then calls `scheduleNextAlarm()`.
 - Clean disconnects (`webSocketClose`/`webSocketError`) mark offline and broadcast immediately.
-- Budget: 30 s heartbeats are about 2,880 messages/day, roughly 144 billed requests. 1 s heartbeats would be about 8,640 billed requests/day and are not allowed.
+- Budget: active 10 s heartbeats are limited to active windows; idle falls to 120 s. The 2-hour recent window caps steady-state cost.
 
 ### 8.5 Directory Durable Object (singleton)
 **Schema**
@@ -390,6 +400,12 @@ The global cap reads and writes **only** `global_fails`, never a count derived f
 - Strict message size, schema and rate limits (§6.1).
 - Optional human step: add a Cloudflare rate-limiting rule on `/ws` and `/api/*` if the dashboard allows it on the free plan.
 
+### 8.6 Capacity failures (approved amendment)
+- When a Durable Object call exceeds the free-tier allowance, Cloudflare hard-fails with `Exceeded allowed volume of requests in Durable Objects free tier`. Treat any quota-shaped error as one generic client state: HTTP 503 `{ "reason": "capacity_unavailable" }` with `Retry-After`.
+- Never log, echo or commit the raw error text, token, pairing code or registration key.
+- The website calls `/api/health` only after a WebSocket handshake error and shows "Relay busy, try again shortly" while capacity is unavailable. Normal offline failures still show "Phone offline" / "Connecting…".
+- Observed free-tier failure point: about 57.2k Room requests in one UTC day (2026-11-29). Design steady-state usage below that, not at published limits.
+
 ---
 
 ## 9. Website
@@ -416,12 +432,14 @@ Files: `public/index.html`, `public/app.js`, `public/style.css` (no inline scrip
 | `auth_error: bad_token` or `unknown_device` (web) | "Not paired": clear stored tokens and show the pair input | hidden or disabled |
 | `auth_error: rate_limited` or `timeout` (web) | "Try again shortly": keep stored tokens and continue reconnect backoff | disabled |
 | Pair claim `429` | "Too many attempts, try again later" | hidden or disabled |
+| Relay capacity unavailable | "Relay busy, try again shortly" | disabled |
 
 - Pair UI: text input (normalizes as in §5 step 4) plus "Pair" button; error text per §5. When tokens exist, hide it and show a small "Forget this phone" link (sends `logout`).
 - On tap: generate `crypto.randomUUID()`, send `toggle`, set the pending state, start the 3 s timer, match by `id` on `ack`.
 - Auto-reconnect with exponential backoff and jitter. Also reconnect on `visibilitychange` (tab becomes visible) and on the browser `online` event, because mobile browsers suspend sockets.
 - Wrap all `localStorage` access in try/catch; render correctly if storage is empty or unavailable.
-- Respect light/dark mode with CSS variables and `prefers-color-scheme`.
+- Use the fixed BLACKPRINT dark theme (obsidian `#08080A`, signal orange `#FF4F00`) with monospace/serif system font stacks; no third-party web fonts or assets.
+- Product name FlowBridge: page title "FlowBridge — Control Room", eyebrow "01 / FLOWBRIDGE", lightweight original SVG favicon/logo. The deployed Worker service name and URL stay `media-bridge-relay` to avoid breaking the paired app.
 
 ---
 
@@ -486,7 +504,7 @@ The agent cannot drive Android Studio; all builds are CLI-only. Deploy the relay
 | 2. Website | `index.html`, `app.js`, `style.css` served by the Worker | Pair using a scripted fake phone; every status-table row in §9 can be reproduced; button sends `toggle`, shows pending and handles ack and timeout; reconnect on `visibilitychange` works |
 | 3. Android app | Kotlin app builds and installs; setup checklist; `RelayClient`; pairing UI | App registers, shows a code with countdown, reports online; "Revoke web sessions" and "Reset pairing" work against the deployed relay; network-change callback triggers reconnect |
 | 4. End-to-end. **Stop and report.** | Real phone + real browser | Pair via typed code; website toggles Spotify and YouTube Music; pausing on the phone updates the website within about 2 s; toggle with nothing playing gives the expected result (resume via media key or "No media playing"); airplane mode then toggle shows "Phone didn't respond" and eventually "Phone offline"; Wi-Fi to cellular switch reconnects within about 10 s; website idle in background tab recovers on return |
-| 5. Hardening (still v1) | `BootReceiver`, battery/OEM help text polished, usage check | Reboot restores control without opening the app; 24 h soak: Cloudflare dashboard shows well under 5% of the free daily request budget and no errors; documented findings on any missed toggles |
+| 5. Hardening (still v1) | `BootReceiver`, battery/OEM help text polished, usage check, CF-free optimizations, branding, idle auto-stop | Reboot restores control without opening the app; 24 h soak: Cloudflare dashboard shows well under 5% of the free daily request budget and no errors; adaptive heartbeat ladder active/recent/idle verified; quota-unavailable state is clear; final FlowBridge name/logo applied consistently; 30-min auto-stop never fires during playback and resumes from notification; documented findings on any missed toggles |
 
 ---
 
@@ -524,6 +542,13 @@ The agent cannot drive Android Studio; all builds are CLI-only. Deploy the relay
 
 FCM high-priority wake-up messages (keep the protocol push-friendly: the phone should treat a push as "connect and handle a command"); multiple phones; track title and artist (reserve optional `title`/`artist` fields on `state`); custom domain; website PIN.
 
+### Phase 5 backlog (approved; implemented in Phase 5)
+
+- [x] **Proper product name / branding:** final name is **FlowBridge**. Applied to the GitHub repo, Android app display name, website title/copy, docs and assets. The GitHub repo is `flowbridge`; the Android `applicationId` and Cloudflare Worker service/URL (`media-bridge-relay`) stay unchanged so existing installs/pairings and deployments keep working. Durable Object class bindings are unchanged.
+- [x] **Proper logo:** original BLACKPRINT-compatible mark in `assets/flowbridge-mark.svg`, `relay/public/favicon.svg`, Android legacy launcher, adaptive icon and notification small icon. No third-party marks or new dependencies.
+- [x] **Production plan doc:** `plan/phone-media-control-plan-vProduction.md` covers quota strategy, monitoring, rollback, secret rotation, releases, domain/TLS, abuse handling and support expectations.
+- [x] **30-min idle auto-stop (Option A):** stop the Android foreground service/WS after 30 minutes of no user/playback activity **only when playback is `paused` or `none`**. Activity that resets timer: toggle received/executed, playback state change, app foreground/Resume/reconnect/pair/reset action, pairing claimed. **Do not count** heartbeats, reconnect attempts, or a merely connected web tab. **Never auto-stop while `playing`** (supports long audiobooks/flow). On stop, shows a notification with **Resume** action; opening app/Resume restarts service.
+
 ---
 
 ## 16. Resolved decisions
@@ -536,6 +561,9 @@ FCM high-priority wake-up messages (keep the protocol push-friendly: the phone s
 | Auto-start on boot? | **Yes**, using a `specialUse` foreground service |
 | Custom domain? | **No**, `*.workers.dev` is fine |
 | FCM in v1? | **No**, defer; add only if missed taps are observed |
+| Product name? | **FlowBridge** |
+| Rename scope? | GitHub repo renamed to `flowbridge`; Cloudflare Worker name/URL and Android `applicationId` unchanged |
+| Auto-stop while playing? | **Never**; 30-minute idle stop applies only to `paused`/`none` |
 
 ---
 

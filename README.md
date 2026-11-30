@@ -1,31 +1,35 @@
-# Media Bridge
+# FlowBridge
 
-Control Android phone media playback (Play/Pause) from a browser button over a Cloudflare Worker relay.
+![FlowBridge mark](assets/flowbridge-mark.svg)
+
+Control Android phone media playback (Play/Pause) from a minimal browser button over a Cloudflare Worker relay. Designed for long audiobooks and flow-state work: the phone keeps playing unless you explicitly pause it.
 
 The system has three parts:
 
-- **Android app** (`android/`): foreground service + notification listener/media session control. Generates pairing codes, connects to relay, executes toggle commands, reports playback state.
-- **Relay** (`relay/`): Cloudflare Worker + Durable Objects. Authenticates phone/web sockets, stores web sessions, routes toggle/ack/state/presence, enforces pairing rate limits.
-- **Website** (`relay/public/`): single-button UI. Pairs by code, sends toggle, shows presence/playback state, reconnects on visibility/network changes.
+- **Android app** (`android/`): foreground service + notification listener/media session control. Generates pairing codes, connects to the relay, executes toggle commands, reports playback state, and auto-stops only after 30 idle minutes when playback is paused/none.
+- **Relay** (`relay/`): Cloudflare Worker + Durable Objects. Authenticates phone/web sockets, stores web sessions, routes toggle/ack/state/presence/config/pair-claimed, enforces pairing rate limits, and reports capacity failures clearly.
+- **Website** (`relay/public/`): single-button BLACKPRINT UI. Pairs by code, sends toggle, shows presence/playback state, reconnects on visibility/network changes, and sends `active` on auth/visible tab.
 
 ## Current Status
 
-- **Latest pushed commits:** through `f93e14a Refine pairing keyboard flow and console-style UI`.
-- **Deployed Worker (rolled back, known good):** `055415c9-a404-482d-af63-620dcb5ef286` at `https://media-bridge-relay.atharvashelkeatwork.workers.dev`.
-- **Deployment blocker:** Durable Objects free-tier quota exceeded; `/ws` returns 500 until daily reset. Daily reset is **00:00 UTC = 05:30 IST (Mumbai)**. As of 2026-11-29 19:16 IST, next reset is **2026-11-30 05:30 IST**.
-- **Local WIP stash:** `wip-phase5-theme` contains uncommitted Phase 4 fix + Phase 5 draft work (adaptive timing, pair-claimed signal, BLACKPRINT theme, test updates). Inspect with `git stash show -p stash@{0}` before applying.
+- Product name: **FlowBridge**; GitHub repo: `flowbridge`.
+- Deployed Worker service/URL (intentionally unchanged): `media-bridge-relay` at `https://media-bridge-relay.atharvashelkeatwork.workers.dev`.
+- Deployed Phase 5 Worker version: `95cf9c59-0118-4f48-9582-5ef3a5890ec6`.
+- Source of truth: `plan/phone-media-control-plan-vFinal.md`; production operations: `plan/phone-media-control-plan-vProduction.md`.
+- Pinned versions, verification evidence and deployed version IDs are in `VERSIONS.md`.
 
 ## Repository Layout
 
 ```text
 android/                  Android app (Kotlin, Gradle)
   app/src/main/java/...   Service, relay client, media observer, UI
-  app/src/main/res/...    Layouts, drawables, colors, styles
+  app/src/main/res/...    Layouts, drawables, colors, icon set
 relay/                    Cloudflare Worker + static website
-  public/                 index.html, app.js, style.css
+  public/                 index.html, app.js, style.css, favicon.svg
   src/                    Worker entry, Room DO, Directory DO, protocol
   test/                   website and android-contract harnesses
-plan/                     Authoritative implementation plan
+plan/                     Authoritative and production plans
+assets/                   FlowBridge logo mark
 VERSIONS.md               Pinned versions and verification notes
 AGENTS.md                 Hard project rules
 ```
@@ -34,8 +38,9 @@ AGENTS.md                 Hard project rules
 
 - **Never commit or log** tokens, pairing codes, registration keys, or debug APKs containing embedded keys.
 - Secrets live in Worker secret `REGISTRATION_KEY`, gitignored `relay/.dev.vars`, and gitignored `android/local.properties`.
-- Debug APK embeds registration key; do not publish/share.
+- Debug APK embeds the registration key; do not publish/share.
 - All traffic is HTTPS/WSS only.
+- Worker errors such as Durable Object quota exhaustion are returned as generic `reason: "capacity_unavailable"`; raw Cloudflare diagnostics are never echoed.
 
 ## Prerequisites
 
@@ -46,6 +51,13 @@ Pinned versions are recorded in `VERSIONS.md`. Key tools:
 - JDK 21 (OpenJDK 21.x)
 - Android SDK command-line tools / platform-tools / build-tools as pinned
 - Gradle 9.6.0 via wrapper
+
+## Clone
+
+```bash
+git clone git@github.com:atharvashelkeatwork/flowbridge.git
+cd flowbridge
+```
 
 ## Local Setup
 
@@ -98,51 +110,48 @@ npx wrangler secret put REGISTRATION_KEY   # once/manual
 npm run deploy
 ```
 
-Deploy updates static assets and worker code. Durable Object migrations are defined in `wrangler.toml`; do not rename/remove DO classes casually.
+Deploy updates static assets and worker code. Keep Cloudflare operations minimal when the service is in use: verify locally, deploy once, then run one short smoke check. Durable Object migrations are defined in `wrangler.toml`; do not rename/remove DO classes casually.
 
 ## Tests
 
-### Relay typecheck
+### Relay typecheck and unit tests
 
 ```bash
 cd relay
 source ~/.nvm/nvm.sh && nvm use 26.13.1
 npm run typecheck
+npx vitest run
 ```
 
-### Website harness
+### Local end-to-end and website harnesses
 
-Runs against `RELAY_URL` and needs `REGISTRATION_KEY` in env. Can target local or deployed worker.
+Start `npm run dev` in one terminal, then:
 
 ```bash
 cd relay
-source ~/.nvm/nvm.sh && nvm use 26.13.1
-export REGISTRATION_KEY="$(node -e 'const m=require(\"fs\").readFileSync(\".dev.vars\",\"utf8\").match(/^REGISTRATION_KEY=(.*)$/m); process.stdout.write(m[1]);')"
-export RELAY_URL=http://127.0.0.1:8787   # or deployed URL
+export REGISTRATION_KEY="$(node -e 'const m=require("fs").readFileSync(".dev.vars","utf8").match(/^REGISTRATION_KEY=(.*)$/m); process.stdout.write(m[1]);')"
+export RELAY_URL=http://127.0.0.1:8787
+node test/e2e.mjs
 npm run test:website
-```
-
-### Android contract harness
-
-Builds/checks Android wiring and exercises deployed relay behavior.
-
-```bash
-cd relay
-source ~/.nvm/nvm.sh && nvm use 26.13.1
-export REGISTRATION_KEY=...
-export RELAY_URL=https://media-bridge-relay.atharvashelkeatwork.workers.dev
 npm run test:phone
 ```
 
-### Manual device checks (Phase 4)
+### Android build
 
-- Pair via typed code.
+```bash
+cd android
+./gradlew assembleDebug
+```
+
+### Manual device checks (Phase 4/5)
+
+- Pair via typed code; phone countdown clears on `pair:claimed`.
 - Toggle Spotify/YouTube Music from website; Space/Enter works after tab focus.
 - Pause on phone updates website within ~2s.
 - Nothing playing: first toggle may send media key / show no-session behavior; second may resume depending on player.
-- Airplane mode (Wi‑Fi off): expect "Phone didn't respond" then "Phone offline" after relay silence deadline.
-- Wi‑Fi/cellular switch reconnects.
-- Background/return browser tab recovers.
+- Airplane mode (Wi-Fi off): expect "Phone didn't respond" then "Phone offline" after relay silence deadline; pending toggle clears.
+- Wi-Fi/cellular switch reconnects; background/return browser tab recovers.
+- An audiobook left `playing` is never auto-stopped. A paused/none phone auto-stops after 30 idle minutes and can Resume from the notification.
 
 ## Pairing Flow
 
@@ -150,57 +159,40 @@ npm run test:phone
 2. Phone requests `pair:start`; Room asks Directory for one-time 5-minute code.
 3. User enters code on website; website calls `/api/pair/claim`.
 4. Directory validates format/rate limits/code expiry/use; on success mints web session through Room.
-5. Website stores `deviceId + webToken` in localStorage, connects websocket as `role=web`, authenticates.
-6. Phone receives `pair:claimed` (WIP/Phase 5 item) and clears countdown.
+5. Phone receives `pair:claimed` and clears the countdown; website stores `deviceId + webToken` in localStorage and connects as `role=web`.
+6. Website sends `active` on auth and visible-tab return; phone sends `active` on foreground/Resume/reconnect/pair/reset. Relay sends `config` when the heartbeat mode changes.
 
 Rate limits are intentional and unchanged:
 
 - 10 claim attempts / 5 minutes / IP.
 - 15-minute lockout after 5 consecutive failed claims.
 - 100 failed claims/hour global cap.
+- 30 messages / 10 s / socket; 2 KB max frame.
 
-## Known Issues / Backlog
+## Adaptive Timing and Capacity
 
-### Deployment blocker
+| Mode | Trigger | Phone heartbeat | Relay silence |
+|---|---|---:|---:|
+| active | authenticated/visible web socket | 10 s | 30 s |
+| recent | within 2 h of last activity | 30 s | 75 s |
+| idle | after 2 h without activity | 120 s | 240 s |
 
-- **DO free-tier quota exceeded** causes `/ws` 500. Reset: **00:00 UTC daily = 05:30 IST**. Next reset from current context: **2026-11-30 05:30 IST**.
-- Do not redeploy experimental builds while diagnosing; rollback to known-good version if needed.
-
-### WIP stash (`wip-phase5-theme`)
-
-Not deployed/committed. Contains:
-
-- Website presence-offline clears pending toggle (Phase 4 airplane-mode bug fix).
-- `pair:claimed` message to clear phone countdown after successful claim.
-- Adaptive heartbeat/silence ladder (approved plan amendment): active 10s/30s, recent 30s/75s for 2h, idle 120s/240s after 2h; web `active` signal; relay `config` message.
-- BLACKPRINT visual theme across website and Android app.
-- Updated tests and plan amendments.
-
-Before using stash:
-
-```bash
-git stash show --stat stash@{0}
-git stash pop
-```
-
-Then re-run typecheck, local tests, Android build, deploy after quota reset, and real-device Phase 4/5 verification.
-
-### Phase 4 status
-
-Most real-device checks passed (pairing, toggle, status sync, reconnect, tab return). Airplane-mode Wi‑Fi-off presence behavior needs re-verification after fix deployment.
+Free-tier planning ceiling: roughly 50k Room requests/day. The observed hard-failure point was ~57.2k requests on 2026-11-29. When capacity is exhausted, the website says "Relay busy, try again shortly"; daily reset is 00:00 UTC = 05:30 IST.
 
 ## Troubleshooting
 
-- **`/ws` returns 500 on deployed worker:** check `wrangler tail`; if DO quota exceeded, wait for 00:00 UTC reset or upgrade plan.
+- **Website says "Relay busy, try again shortly":** check Cloudflare Durable Object requests for the UTC day; wait for reset or reduce probes. Use `/api/health` once; avoid `wrangler tail` during normal use.
 - **`wrangler deploy` auth fails:** run `npx wrangler whoami` / login again.
 - **Website says "Too many attempts":** wait 15 minutes; do not bypass limits.
-- **Phone shows connecting but no web control:** verify notification access, battery optimization exemption, network, and relay URL/registration key.
-- **Wireless ADB drops:** re-enable wireless debugging; do not share pairing code; share only connection IP:port.
+- **Website says "Phone offline":** verify phone network, foreground service notification, battery exemption, and Wi-Fi/cellular reconnect.
+- **"Phone didn't respond":** retry; on Samsung/OEM check notification access and autostart.
+- **Auto-stop while paused:** expected after 30 idle minutes; tap Resume in the notification or open the app.
+- **Wireless ADB drops:** re-enable wireless debugging; do not share pairing codes; share only connection IP:port.
 - **Debug APK install issues:** uninstall old package if signature/conflict; reinstall with `adb install -r`.
 
 ## Development Rules
 
-Follow `AGENTS.md` and `plan/phone-media-control-plan-vFinal.md`. Key rules:
+Follow `AGENTS.md`. Key rules:
 
 - Build in phase order; phase acceptance tests + commit before next phase.
 - Stop/report after Phase 1 and Phase 4.

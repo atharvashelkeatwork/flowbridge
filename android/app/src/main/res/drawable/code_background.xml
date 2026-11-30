@@ -1,13 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android">
-    <solid android:color="@color/code_background" />
+    <solid android:color="@color/bg" />
     <stroke
         android:width="1dp"
-        android:color="@color/divider" />
-    <corners android:radius="16dp" />
-    <padding
-        android:bottom="12dp"
-        android:left="16dp"
-        android:right="16dp"
-        android:top="12dp" />
+        android:color="@color/line_active" />
 </shape>

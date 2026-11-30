@@ -11,12 +11,13 @@ import org.json.JSONObject
 import java.util.ArrayDeque
 import kotlin.math.abs
 import kotlin.random.Random
-import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Duration.Companion.milliseconds
 
 interface RelayCallbacks {
     fun onAuthOk(serverTime: Long)
     fun onAuthError(reason: String)
     fun onPairCode(code: String, expiresInSec: Int)
+    fun onPairClaimed()
     fun onToggle(id: String, issuedAt: Long)
     fun onRotateOk()
     fun onRevokeWebOk()
@@ -30,12 +31,16 @@ class RelayClient(
     private val callbacks: RelayCallbacks,
 ) {
     private val handler = Handler(Looper.getMainLooper())
-    private val client = OkHttpClient.Builder().pingInterval(30.seconds).build()
+    private fun buildClient(intervalMs: Long): OkHttpClient =
+        OkHttpClient.Builder().pingInterval(intervalMs.milliseconds).build()
+
+    private var client = buildClient(30_000L)
     private var socket: WebSocket? = null
     private var started = false
     private var backoffMs = 1_000L
     private var reconnectRunnable: Runnable? = null
     private var heartbeatRunnable: Runnable? = null
+    private var heartbeatMs = 30_000L
     private var clockOffsetMs = 0L
     private var preferPending = false
     private val seenToggleIds = ArrayDeque<String>()
@@ -132,16 +137,20 @@ class RelayClient(
         reconnectRunnable = null
     }
 
-    private fun startHeartbeat() {
+    private fun startHeartbeat(intervalMs: Long = heartbeatMs) {
+        heartbeatMs = intervalMs
+        // New sockets use the current ladder interval; an existing socket keeps
+        // its own ping timer until the next reconnect.
+        client = buildClient(intervalMs)
         stopHeartbeat()
         val runnable = object : Runnable {
             override fun run() {
                 send("hb")
-                heartbeatRunnable?.let { handler.postDelayed(it, 30_000L) }
+                heartbeatRunnable?.let { handler.postDelayed(it, heartbeatMs) }
             }
         }
         heartbeatRunnable = runnable
-        handler.postDelayed(runnable, 30_000L)
+        handler.postDelayed(runnable, heartbeatMs)
     }
 
     private fun stopHeartbeat() {
@@ -161,7 +170,7 @@ class RelayClient(
                 val serverTime = msg.optLong("serverTime", System.currentTimeMillis())
                 clockOffsetMs = serverTime - System.currentTimeMillis()
                 callbacks.onAuthOk(serverTime)
-                startHeartbeat()
+                startHeartbeat(10_000L)
                 if (preferPending) {
                     // A pending token authenticated successfully: the relay applied
                     // the rotation even though rotate_ok may have been lost.
@@ -183,6 +192,11 @@ class RelayClient(
                 callbacks.onAuthError(reason)
             }
             "pair:code" -> callbacks.onPairCode(msg.optString("code"), msg.optInt("expiresInSec", 300))
+            "pair:claimed" -> callbacks.onPairClaimed()
+            "config" -> {
+                val hbMs = msg.optLong("hbMs", heartbeatMs)
+                if (hbMs > 0) startHeartbeat(hbMs)
+            }
             "toggle" -> {
                 val id = msg.optString("id")
                 val issuedAt = msg.optLong("issuedAt", 0L)
@@ -203,6 +217,8 @@ class RelayClient(
     }
 
     fun sendPairStart() = send("pair:start")
+
+    fun sendActivity() = send("active")
 
     fun sendState(status: String) = send("state", JSONObject().put("status", status))
 

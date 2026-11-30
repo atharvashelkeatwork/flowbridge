@@ -12,13 +12,17 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 
 interface PhoneUi {
     fun onConnection(connected: Boolean, authResult: String)
     fun onPairCode(code: String, expiresInSec: Int)
+    fun onPairClaimed()
     fun onDebug(message: String)
 }
 
@@ -36,30 +40,52 @@ object BridgeBus {
 object ServiceBus {
     @Volatile
     var relay: RelayClient? = null
+
+    @Volatile
+    var activity: (() -> Unit)? = null
+
+    /** Any explicit user action resets the idle auto-stop timer. */
+    fun noteUserActivity() {
+        activity?.invoke()
+    }
 }
 
 /** Foreground service of type specialUse; owns the relay client and media logic (§7.1). */
 class MediaBridgeService : Service() {
     companion object {
         const val ACTION_START = "com.example.mediabridge.START"
-        private const val CHANNEL_ID = "media-bridge"
+        const val ACTION_RESUME = "com.example.mediabridge.RESUME"
+        private const val CHANNEL_ID = "flowbridge"
         private const val NOTIFICATION_ID = 1
+        private const val IDLE_NOTIFICATION_ID = 2
+        private const val IDLE_TIMEOUT_MS = 30L * 60 * 1000
+        private const val IDLE_CHECK_MS = 60L * 1000
     }
 
+    private val handler = Handler(Looper.getMainLooper())
     private lateinit var relay: RelayClient
     private lateinit var observer: MediaStateObserver
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var idleRunnable: Runnable? = null
+    private var lastActivityMs = System.currentTimeMillis()
+    private var stopping = false
 
     override fun onCreate() {
         super.onCreate()
+        stopping = false
         Credentials.init(this)
         val values = Credentials.ensure()
 
-        observer = MediaStateObserver(this) { status -> relay.sendState(status) }
+        observer = MediaStateObserver(this) { status ->
+            relay.sendState(status)
+            markActivity()
+        }
         relay = RelayClient(values.deviceId, object : RelayCallbacks {
             override fun onAuthOk(serverTime: Long) {
                 BridgeBus.post { it.onConnection(true, "ok") }
                 observer.forceEmit()
+                // A successful reconnect is activity; failed attempts are not.
+                markActivity()
             }
 
             override fun onAuthError(reason: String) {
@@ -68,9 +94,16 @@ class MediaBridgeService : Service() {
 
             override fun onPairCode(code: String, expiresInSec: Int) {
                 BridgeBus.post { it.onPairCode(code, expiresInSec) }
+                markActivity()
+            }
+
+            override fun onPairClaimed() {
+                BridgeBus.post { it.onPairClaimed() }
+                markActivity()
             }
 
             override fun onToggle(id: String, issuedAt: Long) {
+                markActivity()
                 val (result, status) = observer.toggle()
                 relay.sendAck(id, result, status)
                 BridgeBus.post { it.onDebug("toggle $id -> $result") }
@@ -78,10 +111,12 @@ class MediaBridgeService : Service() {
 
             override fun onRotateOk() {
                 BridgeBus.post { it.onDebug("Pairing reset") }
+                markActivity()
             }
 
             override fun onRevokeWebOk() {
                 BridgeBus.post { it.onDebug("Web sessions revoked") }
+                markActivity()
             }
 
             override fun onError(reason: String) {
@@ -94,17 +129,19 @@ class MediaBridgeService : Service() {
         })
 
         ServiceBus.relay = relay
+        ServiceBus.activity = ::markActivity
         createChannel()
         startAsForeground()
         observer.start()
         registerNetworkCallback()
         ListenerRegistry.setOnChanged { observer.accessChanged() }
         relay.start()
+        scheduleIdleCheck()
     }
 
     private fun createChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val channel = NotificationChannel(CHANNEL_ID, "Media Bridge", NotificationManager.IMPORTANCE_LOW)
+        val channel = NotificationChannel(CHANNEL_ID, "FlowBridge", NotificationManager.IMPORTANCE_LOW)
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
@@ -113,9 +150,9 @@ class MediaBridgeService : Service() {
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val pending = PendingIntent.getActivity(this, 0, intent, flags)
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Media Bridge")
+            .setContentTitle("FlowBridge")
             .setContentText("Connected to the media relay")
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_notify)
             .setContentIntent(pending)
             .setOngoing(true)
             .build()
@@ -141,11 +178,80 @@ class MediaBridgeService : Service() {
         networkCallback = callback
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    /** Resets the Option A idle timer and reports user activity to the relay. */
+    private fun markActivity() {
+        if (stopping) return
+        lastActivityMs = System.currentTimeMillis()
+        if (::relay.isInitialized) relay.sendActivity()
+        scheduleIdleCheck()
+    }
+
+    private fun scheduleIdleCheck() {
+        idleRunnable?.let { handler.removeCallbacks(it) }
+        val elapsed = System.currentTimeMillis() - lastActivityMs
+        val delay = if (elapsed >= IDLE_TIMEOUT_MS) IDLE_CHECK_MS else maxOf(IDLE_TIMEOUT_MS - elapsed, IDLE_CHECK_MS)
+        val runnable = Runnable {
+            idleRunnable = null
+            checkIdle()
+        }
+        idleRunnable = runnable
+        handler.postDelayed(runnable, delay)
+    }
+
+    private fun checkIdle() {
+        if (stopping) return
+        // Never stop an active audiobook. Recheck later without resetting the timer:
+        // when playback becomes paused, the normal 30-minute window applies again.
+        if (observer.currentStatus() == "playing") {
+            scheduleIdleCheck()
+            return
+        }
+        if (System.currentTimeMillis() - lastActivityMs >= IDLE_TIMEOUT_MS) {
+            stopForIdle()
+        } else {
+            scheduleIdleCheck()
+        }
+    }
+
+    private fun stopForIdle() {
+        stopping = true
+        showIdleNotification()
+        stopSelf()
+    }
+
+    private fun showIdleNotification() {
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val resume = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, MediaBridgeService::class.java).setAction(ACTION_RESUME),
+            flags,
+        )
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("FlowBridge paused")
+            .setContentText("Idle timeout — tap Resume to reconnect")
+            .setSmallIcon(R.drawable.ic_stat_notify)
+            .setContentIntent(resume)
+            .addAction(R.drawable.ic_stat_notify, "Resume", resume)
+            .setAutoCancel(true)
+            .build()
+        NotificationManagerCompat.from(this).notify(IDLE_NOTIFICATION_ID, notification)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_RESUME) {
+            getSystemService(NotificationManager::class.java).cancel(IDLE_NOTIFICATION_ID)
+        }
+        markActivity()
+        return START_STICKY
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        stopping = true
+        idleRunnable?.let { handler.removeCallbacks(it) }
+        idleRunnable = null
         networkCallback?.let {
             try {
                 getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it)
@@ -154,6 +260,7 @@ class MediaBridgeService : Service() {
             }
         }
         networkCallback = null
+        ServiceBus.activity = null
         ServiceBus.relay = null
         ListenerRegistry.setOnChanged(null)
         observer.stop()
@@ -164,5 +271,10 @@ class MediaBridgeService : Service() {
 
 fun startMediaBridgeService(context: Context) {
     val intent = Intent(context, MediaBridgeService::class.java).setAction(MediaBridgeService.ACTION_START)
+    androidx.core.content.ContextCompat.startForegroundService(context, intent)
+}
+
+fun resumeMediaBridgeService(context: Context) {
+    val intent = Intent(context, MediaBridgeService::class.java).setAction(MediaBridgeService.ACTION_RESUME)
     androidx.core.content.ContextCompat.startForegroundService(context, intent)
 }

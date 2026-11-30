@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="button_background">#2E5AAC</color>
-    <color name="button_text">#FFFFFF</color>
-    <color name="section_text">#2E5AAC</color>
-    <color name="code_background">#E8F0FE</color>
-    <color name="code_text">#1E3E7A</color>
-    <color name="muted_text">#4A5568</color>
-    <color name="divider">#D0D7E5</color>
-    <color name="panel">#FFFFFF</color>
+    <color name="bg">#08080A</color>
+    <color name="panel">#111114</color>
+    <color name="text_primary">#EAE6DF</color>
+    <color name="muted_text">#7A7A82</color>
+    <color name="divider">#26262A</color>
+    <color name="line_active">#52525B</color>
+    <color name="accent">#FF4F00</color>
+    <color name="accent_tint">#1FFF4F00</color>
+    <color name="code_background">#111114</color>
+    <color name="code_text">#EAE6DF</color>
 </resources>

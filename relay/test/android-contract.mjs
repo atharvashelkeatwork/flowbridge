@@ -44,16 +44,20 @@ function checkAndroidSource() {
 
   assert.match(mainActivity, /notificationPermissionButton\.visibility = if \(notifications\) View\.GONE else View\.VISIBLE/, "granted permission button hidden");
   assert.match(mainActivity, /pairingSection\.visibility = if \(notifications && access && battery\) View\.VISIBLE else View\.GONE/, "pairing gated on setup");
+  assert.match(mainActivity, /fun onPairClaimed\(\)/, "pair claimed callback");
+  assert.match(mainActivity, /Browser paired successfully/, "pair claimed UI");
   assert.match(layout, /android:id="@\+id\/pairingSection"/, "pairing section id");
   assert.match(styles, /@drawable\/section_card/, "console-style section cards");
   assert.match(layout, /@drawable\/top_accent/, "console-style top accent");
   assert.match(styles, /name="SectionCard"/, "section card style");
+  assert.match(colors, /#08080A/, "BLACKPRINT obsidian");
+  assert.match(colors, /#FF4F00/, "BLACKPRINT accent");
   assert.match(layout, /style="@style\/SectionLabel"/, "section labels");
   assert.match(layout, /style="@style\/PrimaryButton"/, "large minimum-height buttons");
-  assert.match(styles, /17sp/, "readable checklist text");
+  assert.match(styles, /15sp/, "readable checklist text");
   assert.match(layout, /@drawable\/code_background/, "pairing code panel");
   assert.match(styles, /56dp/, "56dp button height");
-  assert.match(styles, /@color\/button_background/, "themed button contrast");
+  assert.match(styles, /@drawable\/button_outline/, "console-style button contrast");
   assert.match(colors, /<color name="code_background">/, "light-mode code panel color");
   assert.match(nightColors, /<color name="code_background">/, "dark-mode code panel color");
   assert.match(colors, /<color name="panel">/, "light-mode card color");
@@ -63,12 +67,19 @@ function checkAndroidSource() {
   assert.doesNotMatch(credentials, /AES\/\$\{KeyProperties\.KEY_ALGORITHM_AES\}/, "no double-AES transformation");
   assert.match(credentials, /setRandomizedEncryptionRequired\(false\)/, "Keystore key accepts explicit GCM IV");
 
-  assert.match(relayClient, /pingInterval\(30\.seconds\)/);
-  assert.match(relayClient, /send\("hb"\)/, "30 s heartbeat");
+  assert.match(relayClient, /pingInterval\(intervalMs\.milliseconds\)/, "dynamic ping interval");
+  assert.match(relayClient, /startHeartbeat\(10_000L\)/, "phone starts in active ladder mode");
+  assert.match(relayClient, /"config" ->/, "relay config updates heartbeat");
+  assert.match(relayClient, /fun sendActivity\(\) = send\("active"\)/, "phone reports foreground activity");
+  assert.match(relayClient, /send\("hb"\)/, "adaptive heartbeat");
   assert.match(relayClient, /backoffMs\s*=\s*minOf\(backoffMs\s*\*\s*2,\s*60_000L\)/);
   assert.match(relayClient, /code == 4409/, "replacement phone waits before reconnecting");
   assert.match(relayClient, /preferPending/, "lost rotate_ok recovery");
 
+  assert.match(service, /IDLE_TIMEOUT_MS = 30L \* 60 \* 1000/, "30-minute idle timer");
+  assert.match(service, /observer\.currentStatus\(\) == "playing"/, "never auto-stop while playing");
+  assert.match(service, /addAction\(.*"Resume"/, "idle notification has Resume");
+  assert.match(service, /ACTION_RESUME/, "Resume restarts the service");
   assert.match(service, /registerNetworkCallback\(/);
   assert.match(service, /onAvailable\(network: Network\) = relay\.reconnectNow\(\)/);
   assert.match(service, /onLost\(network: Network\) = relay\.reconnectNow\(\)/);
@@ -78,6 +89,9 @@ function checkAndroidSource() {
   assert.match(manifest, /android:allowBackup="false"/);
   assert.match(manifest, /BIND_NOTIFICATION_LISTENER_SERVICE/);
   assert.match(manifest, /foregroundServiceType="specialUse"/);
+  assert.match(manifest, /android:icon="@mipmap\/ic_launcher"/, "adaptive launcher icon");
+  assert.match(readSource("res/values/strings.xml"), /FlowBridge/, "app display name");
+  assert.match(readSource("res/drawable/ic_launcher_foreground.xml"), /#FF4F00/, "FlowBridge mark");
 }
 
 function openSocket(role, deviceId) {
@@ -154,11 +168,13 @@ async function pairBrowser(phone, token = phone.token) {
     body: JSON.stringify({ code }),
   });
   assert.equal(response.status, 200, "pair claim");
+  await waitFor(phone.state, (m) => m.type === "pair:claimed", "phone sees pair:claimed");
   const { webToken } = await response.json();
   const web = await openSocket("web", phone.deviceId);
   send(web, { type: "auth", token: webToken });
   await waitFor(web, (m) => m.type === "auth_ok", "web auth_ok");
   await waitFor(web, (m) => m.type === "presence" && m.online === true, "web presence online");
+  await waitFor(phone.state, (m) => m.type === "config" && m.mode === "active", "active config after web auth");
   return { web, webToken };
 }
 

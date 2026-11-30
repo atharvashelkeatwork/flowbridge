@@ -2,12 +2,18 @@ import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./env";
 import {
   ACK_TIMEOUT_MS, // kept for documentation of the client-side timeout; not used server-side
+  ACTIVE_HEARTBEAT_MS,
+  ACTIVE_SILENCE_MS,
   AUTH_TIMEOUT_MS,
+  IDLE_HEARTBEAT_MS,
+  IDLE_SILENCE_MS,
   MAX_FRAME_BYTES,
   MAX_SOCKET_MESSAGES,
   MAX_WEB_SESSIONS,
+  RECENT_HEARTBEAT_MS,
+  RECENT_SILENCE_MS,
+  RECENT_WINDOW_MS,
   SESSION_MAX_AGE_MS,
-  SILENCE_TIMEOUT_MS,
   SOCKET_WINDOW_MS,
   WS_CLOSE,
   parseClientMessage,
@@ -71,6 +77,33 @@ export class Room extends DurableObject<Env> {
 
   private setMeta(key: string, value: string): void {
     this.sql.exec("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value);
+  }
+
+  private activityMode(now = Date.now()): { mode: "active" | "recent" | "idle"; hbMs: number; silenceMs: number } {
+    const lastActivity = Number(this.getMeta("last_activity_ms") ?? 0);
+    if (this.ctx.getWebSockets("web").some((ws) => {
+      const state = ws.deserializeAttachment() as SocketState | null;
+      return !!state && state.authed && !state.closed && ws.readyState === 1;
+    })) {
+      return { mode: "active", hbMs: ACTIVE_HEARTBEAT_MS, silenceMs: ACTIVE_SILENCE_MS };
+    }
+    if (lastActivity > 0 && now - lastActivity < RECENT_WINDOW_MS) {
+      return { mode: "recent", hbMs: RECENT_HEARTBEAT_MS, silenceMs: RECENT_SILENCE_MS };
+    }
+    return { mode: "idle", hbMs: IDLE_HEARTBEAT_MS, silenceMs: IDLE_SILENCE_MS };
+  }
+
+  private sendConfigIfChanged(now = Date.now()): void {
+    const cfg = this.activityMode(now);
+    const current = this.getMeta("activity_mode");
+    if (current === cfg.mode) return;
+    this.setMeta("activity_mode", cfg.mode);
+    this.sendToPhones({ v: 1, type: "config", hbMs: cfg.hbMs, silenceMs: cfg.silenceMs, mode: cfg.mode });
+  }
+
+  private markActivity(now = Date.now()): void {
+    this.setMeta("last_activity_ms", String(now));
+    this.sendConfigIfChanged(now);
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -157,6 +190,11 @@ export class Room extends DurableObject<Env> {
         if (state.role !== "web") return this.reject(ws, WS_CLOSE.BAD_MESSAGE, "wrong role");
         this.handleToggle(ws, state, msg.id);
         return;
+      case "active":
+        // Both roles may report user activity; it is not a keepalive.
+        this.markActivity(Date.now());
+        await this.scheduleNextAlarm();
+        return;
       case "logout":
         if (state.role !== "web") return this.reject(ws, WS_CLOSE.BAD_MESSAGE, "wrong role");
         this.handleLogout(ws, state);
@@ -202,7 +240,9 @@ export class Room extends DurableObject<Env> {
       state.authed = true;
       ws.serializeAttachment(state);
       this.setMeta("last_seen_ms", String(now));
+      this.markActivity(now);
       send(ws, { v: 1, type: "auth_ok", role: "phone", serverTime: now });
+      this.sendConfigIfChanged(now);
       await this.refreshPresence();
       await this.scheduleNextAlarm();
       return;
@@ -236,6 +276,7 @@ export class Room extends DurableObject<Env> {
     // No stale label while offline: cached state is only sent when the phone is online.
     const status = this.getMeta("last_status");
     if (this.phoneOnline() && status) send(ws, { v: 1, type: "state", status: status as PlaybackStatus });
+    this.markActivity(now);
     await this.scheduleNextAlarm();
   }
 
@@ -290,6 +331,7 @@ export class Room extends DurableObject<Env> {
       return;
     }
     const issuedAt = Date.now();
+    this.markActivity(issuedAt);
     for (const phone of phones) send(phone, { v: 1, type: "toggle", id, issuedAt });
     this.touchWebSession(state.sessionId);
   }
@@ -309,6 +351,9 @@ export class Room extends DurableObject<Env> {
       ws.serializeAttachment(state);
       this.reject(ws, WS_CLOSE.AUTH_FAILED, "web session revoked");
     }
+    // Revoked sockets are already marked closed, so onSocketGone will not
+    // recompute the ladder; do it here.
+    this.sendConfigIfChanged();
   }
 
   private touchWebSession(sessionId?: string): void {
@@ -319,6 +364,10 @@ export class Room extends DurableObject<Env> {
     if (row && Date.now() - row.last_used_at >= 60 * 60 * 1000) {
       this.sql.exec("UPDATE web_sessions SET last_used_at = ? WHERE id = ?", Date.now(), sessionId);
     }
+  }
+
+  private sendToPhones(message: ServerMessage): void {
+    for (const phone of this.phoneSockets()) send(phone, message);
   }
 
   private broadcast(message: ServerMessage): void {
@@ -373,6 +422,9 @@ export class Room extends DurableObject<Env> {
         this.reject(ws, WS_CLOSE.AUTH_FAILED, "session evicted");
       }
     }
+    // Evicted sockets are already marked closed; recompute the ladder here.
+    this.sendConfigIfChanged();
+    this.sendToPhones({ v: 1, type: "pair:claimed" });
     return { ok: true };
   }
 
@@ -397,7 +449,8 @@ export class Room extends DurableObject<Env> {
     }
     if (this.phoneOnline()) {
       const lastSeen = Number(this.getMeta("last_seen_ms") ?? now);
-      const deadline = lastSeen + SILENCE_TIMEOUT_MS;
+      const { silenceMs } = this.activityMode(now);
+      const deadline = lastSeen + silenceMs;
       if (earliest === null || deadline < earliest) earliest = deadline;
     }
 
@@ -419,7 +472,8 @@ export class Room extends DurableObject<Env> {
 
     if (this.phoneOnline()) {
       const lastSeen = Number(this.getMeta("last_seen_ms") ?? 0);
-      if (now - lastSeen >= SILENCE_TIMEOUT_MS) {
+      const { silenceMs } = this.activityMode(now);
+      if (now - lastSeen >= silenceMs) {
         for (const ws of this.ctx.getWebSockets("phone")) {
           const state = ws.deserializeAttachment() as SocketState | null;
           if (!state?.authed || state.closed) continue;
@@ -439,10 +493,12 @@ export class Room extends DurableObject<Env> {
     const state = ws.deserializeAttachment() as SocketState | null;
     if (!state || state.closed) return;
     const wasAuthedPhone = state.role === "phone" && state.authed;
+    const wasAuthedWeb = state.role === "web" && state.authed;
     state.authed = false;
     state.closed = true;
     ws.serializeAttachment(state);
     if (wasAuthedPhone) await this.refreshPresence();
+    if (wasAuthedWeb) this.sendConfigIfChanged();
     await this.scheduleNextAlarm();
   }
 
