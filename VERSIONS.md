@@ -66,3 +66,6 @@ JSON is handled with the platform `org.json` classes. `androidx.security:securit
 - Phase 2 website deployed 2026-11-29 as Worker version `905955db-d79b-498d-b6b5-8d55d7b39287` (asset update to `app.js`).
 - `visibilitychange` and `online` now clear any pending backoff timer and reconnect immediately when the socket is not open/connecting; previously they only reset the backoff value.
 - Website acceptance via `npm run test:website`: assets/CSP, all 15 §9 status rows, toggle with UUID + ack matching, 3 s ack timeout, and visibilitychange reconnect pass on both `wrangler dev --local` and the deployed Worker.
+- Phase 3 verified 2026-11-29: `./gradlew assembleDebug` succeeds and produces `android/app/build/outputs/apk/debug/app-debug.apk` with JDK 21 / Gradle 9.6.0.
+- Android contract via `npm run test:phone`: APK presence, countdown/code UI wiring, revoke/reset buttons, network-callback wiring, specialUse FGS/manifest flags, plus live `revoke_web`, `rotate` and reconnect frames against the deployed relay all pass.
+- No device or emulator was connected during Phase 3; real-device UI and media-control checks are deferred to Phase 4 as the spec requires human device steps.
