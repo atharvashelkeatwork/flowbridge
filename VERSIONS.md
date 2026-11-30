@@ -35,6 +35,17 @@ Recorded: 2026-11-27. These versions are pinned in the build files. Do not use "
 
 JSON is handled with the platform `org.json` classes. `androidx.security:security-crypto` is deliberately NOT used; credentials use a direct Android Keystore AES-GCM wrapper (§4.1).
 
+## Bundled fonts (BLACKPRINT refactor)
+
+These are assets, not runtime dependencies. No font CDN request is made by the website or app.
+
+| Face | Website asset | Android asset | Source snapshot | License |
+|---|---|---|---|---|
+| Instrument Serif Regular | `relay/public/fonts/instrument-serif-latin-400-normal.woff2` | `android/app/src/main/res/font/instrument_serif_regular.ttf` | `@fontsource/instrument-serif` 5.2.6; upstream TTF snapshot `5e0122a40050ed2cc20e9d5c387d19dd13c6c69f` | OFL-1.1 |
+| JetBrains Mono | `relay/public/fonts/jetbrains-mono-latin-wght-normal.woff2` | `android/app/src/main/res/font/jetbrains_mono_regular.ttf` | `@fontsource-variable/jetbrains-mono` 5.2.8; upstream TTF snapshot `02bb50b082dad9ef8a0f33ac393839202b760223` | OFL-1.1 |
+
+OFL license texts are kept at `relay/public/fonts/OFL-*.txt` and `android/app/src/main/assets/fonts/OFL-*.txt`.
+
 ## Verification notes (spec §17)
 
 - `run_worker_first = ["/ws", "/api/*"]` is valid Wrangler TOML syntax. Selective `run_worker_first` requires Wrangler >= 4.20.0; 4.168.0 is pinned.
@@ -87,6 +98,7 @@ JSON is handled with the platform `org.json` classes. `androidx.security:securit
 - `npm run test:website` passes: FlowBridge title/favicon, BLACKPRINT assets, capacity row, all status rows, toggle/keyboard focus, and visibilitychange reconnect.
 - `npm run test:phone` passes: FlowBridge app name/adaptive launcher icon, APK presence, 30-minute idle auto-stop contract, `never auto-stop while playing`, Resume notification/action, `pair:claimed`, adaptive heartbeat wiring, and live revoke/rotate/reconnect frames.
 - `./gradlew assembleDebug` passes with pinned Gradle 9.6.0 / JDK 21 / SDK platform 36 + build-tools 36.0.0; debug APK remains local-only and embeds the registration key by design.
+- Locked-screen toggle hardening: foreground service holds a partial CPU wake lock and low-latency Wi-Fi lock while running, releases them on idle stop/destroy, falls back to a media key if locked-screen transport controls fail, and refreshes playback state after each toggle. `never auto-stop while playing` is unchanged.
 - Clean-state local e2e (`SIMULATE_IP=1 SKIP_ALARM_TESTS=1 RELAY_URL=http://127.0.0.1:8787 npm test`): 18 passed, 0 failed, 2 skipped. The two skipped tests are Durable Object alarm timing checks; `wrangler dev --local` does not fire those alarms (already documented above). Deployed alarm acceptance from Phase 1 remains valid: the alarm code path is unchanged, and Phase 5 only selects the silence deadline from the verified `config` ladder.
 - The e2e ladder test now observes `config` values directly after web presence: active `10 s / 30 s` and recent `30 s / 75 s`, with idle `120 s / 240 s` covered by unit constants. The test harness no longer consumes the config frame that later assertions need.
 - Local rate-limit tests pass from reset Durable Object state. The global-cap test now accepts an already-active hourly counter because the singleton Directory keeps its counter across local runs.
@@ -96,3 +108,34 @@ JSON is handled with the platform `org.json` classes. `androidx.security:securit
 - Phase 5 committed as `da9f3f4` after local acceptance passed.
 - Phase 5 deployed 2026-11-30 as Worker version `95cf9c59-0118-4f48-9582-5ef3a5890ec6` with Wrangler 4.168.0. Only one deploy was run.
 - One short deployed smoke check passed: `/api/health`, FlowBridge page title, `/favicon.svg`, and one phone WebSocket `auth_ok` + `config(recent)`. No `wrangler tail` and no repeated production WS probes were used.
+
+## Phase 6 branded Worker URL verification (2026-11-30)
+
+- Approved by the user after Phase 5: deploy the same pinned code/assets as `flowbridge-relay` at `https://flowbridge-relay.atharvashelkeatwork.workers.dev`, with a fresh Durable Object namespace rather than a four-deploy DO transfer. The old `media-bridge-relay` Worker stays deployed and unchanged as rollback.
+- Local-only verification before any Cloudflare change: `npm run typecheck`, `vitest run`, website harness, android contract harness, local e2e and `./gradlew assembleDebug` were re-run after config/doc/test-default changes.
+- `relay/wrangler.toml` now names `flowbridge-relay`; `android/local.properties.example`, README, production plan and the website/android harness defaults point to the new WSS endpoint. The gitignored `android/local.properties` was updated locally without printing its registration key.
+- The new Worker has separate `Room`/`Directory` state; browser tokens and phone pairing do not carry over. Cutover requires reinstalling the rebuilt APK and pairing once from the new website.
+- Phase 6 committed as `6628731` after local acceptance passed.
+- Phase 6 deployed once 2026-11-30 from `relay/` as `flowbridge-relay` with Wrangler 4.168.0; current version ID `bf3de0d0-b97f-401c-9797-c80779ea3f24`. The registration key was supplied through a gitignored temporary `--secrets-file` that was removed immediately; no key was printed or committed. The old `media-bridge-relay` Worker was not redeployed.
+- Deployed smoke: `/api/health`, FlowBridge page and `/favicon.svg` passed. The first combined WebSocket check hit a transient transport error; one minimal follow-up confirmed `auth_ok` after `config`. No `wrangler tail` was used and no further production probes were run.
+- Cutover install: rebuilt debug APK was installed with `adb install -r` on the connected Samsung device and `MainActivity` launched successfully. The APK was not published or shared. Re-pairing from the new website is still a required user step; no pairing code or token was logged.
+- Git history was normalized 2026-11-30 to exactly one commit per phase 0-6 (7 commits total). Earlier exploratory and deployment-record commits were folded into their phase commits; old commit IDs are intentionally superseded.
+- Pair-first website follow-up (approved 2026-11-30): the card is vertically centered with `min-height: 100dvh`; a new browser sees only the pairing-code box, and a successful claim swaps it for the Play/Pause button without a reload. Token rejection returns to the pair box. Protocol, Android app and secrets are unchanged.
+- Local acceptance re-run after the UI change: typecheck passed, vitest 10/10, `npm run test:website` (now asserts pair-first visibility and viewport centering), `npm run test:phone`, and clean-state local e2e 18 passed / 0 failed / 2 skipped (`SIMULATE_IP=1 SKIP_ALARM_TESTS=1`). The local `wrangler dev` process tree was stopped and port 8787 verified free.
+- Pair-first asset deploy 2026-11-30: `wrangler deploy` from `relay/` updated `index.html`, `style.css` and `app.js` on `flowbridge-relay`; current version ID `d8dfcdcb-a7b2-4953-ae02-03230d44f330` (initial branded version `bf3de0d0-b97f-401c-9797-c80779ea3f24`). The first attempt failed because the Wrangler OAuth token could not be refreshed; Cloudflare endpoints were reachable and one retry succeeded. No secret file was used or printed, and the old Worker was untouched.
+- One short deployed smoke check passed: `/api/health`, pair-first FlowBridge page (`pair-form` before a hidden toggle), `100dvh` centering in `style.css`, and `/favicon.svg`. An initial assertion used too narrow an attribute match; the corrected check passed. No `wrangler tail` or production WebSocket probe was used for this asset-only change.
+
+## BLACKPRINT UI refactor verification (2026-12-01)
+
+- Visual-only refactor of `relay/public/` and the Android UI. No WebSocket protocol, Durable Object logic, rate limits, pairing flow, DOM IDs/JS hooks, Android ids/state bindings or secrets were changed.
+- Website: full-viewport Swiss chassis (top telemetry rail, main stage, bottom utility rail), self-hosted Instrument Serif + JetBrains Mono, double-layer 45° clip-path chamfers, Ash Steel static labels, orange restricted to small presence/active indicators and kept under 3% of the viewport.
+- Website CSP stays `default-src 'self'` with no inline scripts and no `data:` image URLs; the Play/Pause glyph is drawn with CSS borders, and fonts load from `/fonts/` on the same origin.
+- Headless Chrome screenshots at 1440×900 and 390×844 measured orange pixels at 0.08% and 0.14% locally, and 0.08% and 0.25% on the deployed Worker. The Android device screenshot measured 0.02%. All are well under the 3% ceiling.
+- Android: edge-to-edge root with system-bar/cutout insets, `ChamferedDrawable` for the pairing panel and all buttons, vector checklist icons, bundled fonts in `res/font/`, compact telemetry footer, and no rounded corners/shadows/elevation.
+- Tests updated without weakening functional contracts: website harness now checks exact tokens, font files/content types, chamfer geometry, pair-first behavior and active-state presence; Android contract now checks the chamfer/insets/font/vector-icon wiring and removed legacy card/accent drawables.
+- Local verification: `npm run typecheck` passed; `npx vitest run` 10/10; `npm run test:website` passed; `npm run test:phone` passed; `./gradlew assembleDebug` succeeded; local e2e 18 passed / 0 failed / 2 skipped with `SIMULATE_IP=1 SKIP_ALARM_TESTS=1`.
+- Rollout 2026-12-01: `wrangler deploy` from `relay/` published the BLACKPRINT website and font assets as Worker version `221c9573-d397-4e28-b2d2-aff216e10693`. Smoke check passed for `/`, `/style.css`, both WOFF2 fonts (HTTP 200, `font/woff2`), pair-first markup, BLACKPRINT tokens, CSP `default-src 'self'`, and `/api/health` (`{"ok":true}`). No WebSocket probe or `wrangler tail`.
+- Android rollout 2026-12-01: rebuilt debug APK installed with `adb install -r`; `MainActivity` launched and stayed resumed. The UI dump confirmed the edge-to-edge top inset, all five setup rows complete, visible pairing section, telemetry footer, and a code matching the expected `XXXX-XXXX` format with countdown and active accent after tapping New Code. No actual code was printed or committed; temporary UI dumps were removed and the app was sent to the background.
+- Final Android pairing layout: `NEW CODE`, `REVOKE WEB SESSIONS` and `RESET PAIRING` are three sibling full-width buttons with uniform 12dp gaps, all using `PrimaryButton` typography and the same 10dp 45° `ChamferedDrawable`. An on-device check measured identical width (974px) and height (~56dp) for all three, sampled identical top-right/bottom-left chamfer cuts, confirmed the restored `REVOKE WEB SESSIONS` label, and confirmed the telemetry footer is fully visible with the weighted space preserving scroll access on shorter screens. IDs, listeners and enabled states were unchanged; the interim flat split-bar resources were removed.
+- Final acceptance re-run after the last Android UI change: `npm run typecheck` passed; `npx vitest run` 10/10; `npm run test:website` passed; `npm run test:phone` passed; `./gradlew assembleDebug` succeeded; local e2e 18 passed / 0 failed / 2 skipped with `SIMULATE_IP=1 SKIP_ALARM_TESTS=1`. The local `wrangler dev` process was stopped and port 8787 verified free.
+- The visual change is folded into the amended Phase 6 commit; deployment and the device install are recorded above.

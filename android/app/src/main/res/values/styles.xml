@@ -1,49 +1,89 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="SectionLabel">
+    <!-- Typography and controls follow THE BLACKPRINT: flat, square, 1px lines. -->
+    <style name="MicroLabel">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:layout_marginTop">4dp</item>
-        <item name="android:layout_marginBottom">8dp</item>
-        <item name="android:textSize">11sp</item>
-        <item name="android:textStyle">bold</item>
-        <item name="android:letterSpacing">0.12</item>
+        <item name="android:fontFamily">@font/jetbrains_mono_regular</item>
+        <item name="android:textSize">10sp</item>
+        <item name="android:letterSpacing">0.14</item>
         <item name="android:textAllCaps">true</item>
-        <item name="android:fontFamily">monospace</item>
-        <item name="android:textColor">@color/accent</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:textColor">@color/muted_text</item>
+    </style>
+
+    <style name="SectionLabel" parent="MicroLabel">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:letterSpacing">0.16</item>
+        <item name="android:textColor">@color/muted_text</item>
+    </style>
+
+    <style name="HeroTitle">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:fontFamily">@font/instrument_serif_regular</item>
+        <item name="android:textSize">46sp</item>
+        <item name="android:letterSpacing">0.02</item>
+        <item name="android:textAllCaps">true</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:lineSpacingMultiplier">0.9</item>
+        <item name="android:textColor">@color/text_primary</item>
     </style>
 
     <style name="BodyText">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:textSize">15sp</item>
-        <item name="android:lineSpacingExtra">4sp</item>
-        <item name="android:fontFamily">monospace</item>
+        <item name="android:fontFamily">@font/jetbrains_mono_regular</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:lineSpacingExtra">2sp</item>
+        <item name="android:includeFontPadding">false</item>
         <item name="android:textColor">@color/text_primary</item>
+    </style>
+
+    <style name="ChecklistRow">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">10dp</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:gravity">center_vertical</item>
+    </style>
+
+    <style name="ChecklistIcon">
+        <item name="android:layout_width">12dp</item>
+        <item name="android:layout_height">12dp</item>
+        <item name="android:layout_marginEnd">10dp</item>
+        <item name="android:scaleType">fitCenter</item>
+        <item name="android:importantForAccessibility">no</item>
+    </style>
+
+    <style name="ChecklistText" parent="BodyText">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:textSize">12sp</item>
     </style>
 
     <style name="PrimaryButton">
         <item name="android:layout_width">match_parent</item>
-        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_height">56dp</item>
         <item name="android:minHeight">56dp</item>
-        <item name="android:layout_marginTop">10dp</item>
+        <item name="android:minWidth">0dp</item>
         <item name="android:paddingStart">16dp</item>
         <item name="android:paddingEnd">16dp</item>
-        <item name="android:textSize">12sp</item>
-        <item name="android:letterSpacing">0.08</item>
+        <item name="android:fontFamily">@font/jetbrains_mono_regular</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:letterSpacing">0.14</item>
         <item name="android:textAllCaps">true</item>
-        <item name="android:fontFamily">monospace</item>
         <item name="android:textColor">@color/text_primary</item>
-        <item name="android:background">@drawable/button_outline</item>
+        <item name="android:gravity">center</item>
+        <item name="android:background">@null</item>
+        <item name="android:backgroundTint">@null</item>
         <item name="android:stateListAnimator">@null</item>
     </style>
 
-    <style name="SectionCard">
-        <item name="android:layout_width">match_parent</item>
-        <item name="android:layout_height">wrap_content</item>
-        <item name="android:orientation">vertical</item>
-        <item name="android:background">@drawable/section_card</item>
-        <item name="android:padding">16dp</item>
-        <item name="android:layout_marginTop">12dp</item>
+    <style name="SecondaryButton" parent="PrimaryButton">
+        <item name="android:textSize">10sp</item>
+        <item name="android:letterSpacing">0.1</item>
     </style>
 </resources>

@@ -1,139 +1,312 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rootScroll"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg"
     android:clipToPadding="false"
-    android:fillViewport="true">
+    android:fillViewport="true"
+    android:overScrollMode="never"
+    android:scrollbars="none">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:paddingStart="20dp"
-        android:paddingTop="20dp"
-        android:paddingEnd="20dp"
-        android:paddingBottom="32dp">
+        android:background="@color/bg"
+        android:orientation="vertical">
+
+        <!-- Band 01: telemetry rail and hero -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingStart="20dp"
+            android:paddingTop="18dp"
+            android:paddingEnd="20dp"
+            android:paddingBottom="20dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    style="@style/MicroLabel"
+                    android:text="01 / FLOWBRIDGE" />
+
+                <Space
+                    android:layout_width="0dp"
+                    android:layout_height="1dp"
+                    android:layout_weight="1" />
+
+                <View
+                    android:id="@+id/connectionDot"
+                    android:layout_width="6dp"
+                    android:layout_height="6dp"
+                    android:layout_marginEnd="8dp"
+                    android:background="@color/muted_text" />
+
+                <TextView
+                    android:id="@+id/connectionLabel"
+                    style="@style/MicroLabel"
+                    android:text="OFFLINE" />
+            </LinearLayout>
+
+            <TextView
+                style="@style/HeroTitle"
+                android:layout_marginTop="14dp"
+                android:text="PHONE&#10;RELAY" />
+
+            <TextView
+                style="@style/MicroLabel"
+                android:layout_marginTop="12dp"
+                android:text="MEDIA RELAY / ANDROID NODE" />
+        </LinearLayout>
 
         <View
             android:layout_width="match_parent"
-            android:layout_height="2dp"
-            android:background="@drawable/top_accent"
-            android:layout_marginBottom="16dp" />
+            android:layout_height="1dp"
+            android:background="@color/divider" />
 
-        <TextView
-            android:layout_width="wrap_content"
+        <!-- Band 02: setup checklist -->
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="01 / FLOWBRIDGE"
-            android:textSize="11sp"
-            android:textStyle="bold"
-            android:letterSpacing="0.14"
-            android:fontFamily="monospace"
-            android:textColor="@color/muted_text"
-            android:layout_marginBottom="8dp" />
+            android:orientation="vertical"
+            android:paddingStart="20dp"
+            android:paddingTop="20dp"
+            android:paddingEnd="20dp"
+            android:paddingBottom="20dp">
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="PHONE\nRELAY"
-            android:textSize="40sp"
-            android:fontFamily="serif"
-            android:letterSpacing="0.03"
-            android:textColor="@color/text_primary"
-            android:layout_marginBottom="20dp" />
-
-        <LinearLayout style="@style/SectionCard">
             <TextView
                 style="@style/SectionLabel"
-                android:layout_marginTop="0dp"
                 android:text="02 / SETUP" />
 
-            <TextView
+            <LinearLayout
                 android:id="@+id/checklist"
-                style="@style/BodyText"
-                android:text="Checking setup…" />
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:orientation="vertical">
+
+                <LinearLayout style="@style/ChecklistRow">
+                    <ImageView
+                        android:id="@+id/checkCredentials"
+                        style="@style/ChecklistIcon" />
+                    <TextView
+                        style="@style/ChecklistText"
+                        android:text="Credentials generated" />
+                </LinearLayout>
+
+                <LinearLayout style="@style/ChecklistRow">
+                    <ImageView
+                        android:id="@+id/checkNotifications"
+                        style="@style/ChecklistIcon" />
+                    <TextView
+                        style="@style/ChecklistText"
+                        android:text="Notifications allowed" />
+                </LinearLayout>
+
+                <LinearLayout style="@style/ChecklistRow">
+                    <ImageView
+                        android:id="@+id/checkAccess"
+                        style="@style/ChecklistIcon" />
+                    <TextView
+                        style="@style/ChecklistText"
+                        android:text="Notification access enabled" />
+                </LinearLayout>
+
+                <LinearLayout style="@style/ChecklistRow">
+                    <ImageView
+                        android:id="@+id/checkBattery"
+                        style="@style/ChecklistIcon" />
+                    <TextView
+                        style="@style/ChecklistText"
+                        android:text="Battery optimization disabled" />
+                </LinearLayout>
+
+                <LinearLayout style="@style/ChecklistRow">
+                    <ImageView
+                        android:id="@+id/checkAutostart"
+                        style="@style/ChecklistIcon" />
+                    <TextView
+                        style="@style/ChecklistText"
+                        android:text="OEM autostart: check device settings"
+                        android:textColor="@color/muted_text" />
+                </LinearLayout>
+            </LinearLayout>
 
             <Button
                 android:id="@+id/notificationPermission"
                 style="@style/PrimaryButton"
-                android:text="Allow notifications" />
+                android:layout_marginTop="18dp"
+                android:text="ALLOW NOTIFICATIONS" />
 
             <Button
                 android:id="@+id/notificationAccess"
                 style="@style/PrimaryButton"
-                android:text="Enable notification access" />
+                android:layout_marginTop="10dp"
+                android:text="ENABLE NOTIFICATION ACCESS" />
 
             <Button
                 android:id="@+id/battery"
                 style="@style/PrimaryButton"
-                android:text="Disable battery optimization" />
+                android:layout_marginTop="10dp"
+                android:text="DISABLE BATTERY OPTIMIZATION" />
         </LinearLayout>
 
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/divider" />
+
+        <!-- Band 03: pairing -->
         <LinearLayout
             android:id="@+id/pairingSection"
-            style="@style/SectionCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingStart="20dp"
+            android:paddingTop="20dp"
+            android:paddingEnd="20dp"
+            android:paddingBottom="20dp"
             android:visibility="gone">
 
             <TextView
                 style="@style/SectionLabel"
-                android:layout_marginTop="0dp"
                 android:text="03 / PAIRING" />
 
-            <TextView
-                android:id="@+id/code"
+            <FrameLayout
+                android:id="@+id/pairingStatus"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:background="@drawable/code_background"
-                android:gravity="center"
-                android:padding="16dp"
-                android:letterSpacing="0.12"
-                android:fontFamily="monospace"
-                android:text="NO CODE YET"
-                android:textColor="@color/code_text"
-                android:textSize="40sp"
-                android:textStyle="bold"
-                android:layout_marginTop="4dp"
-                android:layout_marginBottom="4dp" />
+                android:layout_marginTop="12dp">
 
-            <TextView
-                android:id="@+id/countdown"
-                style="@style/BodyText"
-                android:gravity="center"
-                android:text="Tap New code to pair a browser"
-                android:textColor="@color/muted_text"
-                android:textSize="13sp" />
+                <View
+                    android:id="@+id/pairAccent"
+                    android:layout_width="2dp"
+                    android:layout_height="match_parent"
+                    android:layout_gravity="start"
+                    android:background="@color/accent"
+                    android:visibility="gone" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingStart="22dp"
+                    android:paddingTop="20dp"
+                    android:paddingEnd="20dp"
+                    android:paddingBottom="20dp">
+
+                    <TextView
+                        android:id="@+id/code"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="@font/jetbrains_mono_regular"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:letterSpacing="0.16"
+                        android:text="NO CODE YET"
+                        android:textAllCaps="true"
+                        android:textColor="@color/code_text"
+                        android:textSize="32sp" />
+
+                    <TextView
+                        android:id="@+id/countdown"
+                        style="@style/BodyText"
+                        android:layout_marginTop="10dp"
+                        android:gravity="center"
+                        android:text="Tap New code to pair a browser"
+                        android:textColor="@color/muted_text"
+                        android:textSize="11sp" />
+                </LinearLayout>
+            </FrameLayout>
 
             <Button
                 android:id="@+id/newCode"
                 style="@style/PrimaryButton"
-                android:background="@drawable/button_accent"
-                android:textColor="@color/accent"
-                android:text="New code"
-                android:layout_marginTop="12dp" />
+                android:layout_marginTop="14dp"
+                android:text="NEW CODE" />
 
             <Button
                 android:id="@+id/revoke"
                 style="@style/PrimaryButton"
-                android:text="Revoke web sessions" />
+                android:layout_width="match_parent"
+                android:layout_marginTop="12dp"
+                android:text="REVOKE WEB SESSIONS" />
 
             <Button
                 android:id="@+id/reset"
                 style="@style/PrimaryButton"
-                android:text="Reset pairing" />
+                android:layout_width="match_parent"
+                android:layout_marginTop="12dp"
+                android:text="RESET PAIRING" />
         </LinearLayout>
 
-        <LinearLayout style="@style/SectionCard">
-            <TextView
-                style="@style/SectionLabel"
-                android:layout_marginTop="0dp"
-                android:text="04 / DEBUG" />
+        <Space
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
 
-            <TextView
-                android:id="@+id/debug"
-                style="@style/BodyText"
-                android:text="Debug: connecting…"
-                android:textColor="@color/muted_text"
-                android:textSize="13sp" />
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/divider" />
+
+        <!-- Band 04: compact telemetry footer -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingStart="20dp"
+            android:paddingTop="16dp"
+            android:paddingEnd="20dp"
+            android:paddingBottom="20dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    style="@style/SectionLabel"
+                    android:text="04 / TELEMETRY" />
+
+                <Space
+                    android:layout_width="0dp"
+                    android:layout_height="1dp"
+                    android:layout_weight="1" />
+
+                <TextView
+                    style="@style/MicroLabel"
+                    android:text="WSS / TLS" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <View
+                    android:id="@+id/telemetryDot"
+                    android:layout_width="6dp"
+                    android:layout_height="6dp"
+                    android:layout_marginEnd="8dp"
+                    android:background="@color/muted_text" />
+
+                <TextView
+                    android:id="@+id/debug"
+                    style="@style/BodyText"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:text="CONNECTION // CONNECTING…"
+                    android:textSize="11sp" />
+            </LinearLayout>
         </LinearLayout>
     </LinearLayout>
 </ScrollView>

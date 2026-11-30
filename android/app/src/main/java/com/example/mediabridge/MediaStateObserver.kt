@@ -138,39 +138,44 @@ class MediaStateObserver(
     /** Returns Pair(result, status) where result is one of the §6.2 ack results. */
     fun toggle(): Pair<String, String> {
         val wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MediaBridge:toggle")
-        wakeLock.acquire(3_000L)
+        wakeLock.acquire(5_000L)
         try {
-            val result = if (hasNotificationAccess()) {
-                val sessions = activeSessions()
-                if (sessions.isEmpty()) {
-                    sendMediaKey()
-                } else {
-                    val playing = sessions.firstOrNull { controller ->
-                        val state = controller.playbackState?.state ?: android.media.session.PlaybackState.STATE_NONE
-                        state == android.media.session.PlaybackState.STATE_PLAYING ||
-                            state == android.media.session.PlaybackState.STATE_BUFFERING
-                    }
-                    val target = playing ?: sessions.first()
-                    val controls = target.transportControls
-                    if (playing != null) {
-                        controls.pause()
-                        "paused"
+            val result = try {
+                if (hasNotificationAccess()) {
+                    val sessions = activeSessions()
+                    if (sessions.isEmpty()) {
+                        sendMediaKey()
                     } else {
-                        controls.play()
-                        "played"
+                        val playing = sessions.firstOrNull { controller ->
+                            val state = controller.playbackState?.state ?: android.media.session.PlaybackState.STATE_NONE
+                            state == android.media.session.PlaybackState.STATE_PLAYING ||
+                                state == android.media.session.PlaybackState.STATE_BUFFERING
+                        }
+                        val target = playing ?: sessions.first()
+                        val controls = target.transportControls
+                        if (playing != null) {
+                            controls.pause()
+                            "paused"
+                        } else {
+                            controls.play()
+                            "played"
+                        }
                     }
+                } else {
+                    sendMediaKey()
                 }
-            } else {
-                sendMediaKey()
+            } catch (_: Exception) {
+                // Locked-screen media sessions can reject transport controls; fall back to a media key.
+                runCatching { sendMediaKey() }.getOrDefault("error")
             }
             val status = currentStatus()
             if (status != lastEmitted) {
                 lastEmitted = status
                 onStatusChange(status)
             }
+            // Media sessions update asynchronously; make sure the website sees the settled state.
+            handler.postDelayed({ forceEmit() }, 700L)
             return result to status
-        } catch (_: Exception) {
-            return "error" to currentStatus()
         } finally {
             if (wakeLock.isHeld) wakeLock.release()
         }

@@ -3,32 +3,77 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#08080A">
   <title>FlowBridge — Control Room</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <main>
-    <section class="card">
-      <div class="card-top" aria-hidden="true"></div>
-      <p class="eyebrow">01 / FLOWBRIDGE</p>
-      <h1>Control<br>Room</h1>
+  <div class="chassis">
+    <header class="telemetry-rail">
+      <div class="rail-group">
+        <svg class="brand-mark" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M0.5 0.5H15.5V15.5H0.5Z" />
+          <path d="M3.5 11.5V4.5H8.5L12.5 8.5V11.5H3.5Z" />
+          <path d="M3.5 8.5H7.5" />
+        </svg>
+        <span class="micro-label">01 / FLOWBRIDGE</span>
+      </div>
+      <div class="rail-group">
+        <span id="presenceDot" class="presence-dot" aria-hidden="true"></span>
+        <span id="presenceLabel" class="micro-label">OFFLINE</span>
+      </div>
+    </header>
 
-      <button id="toggle" type="button" disabled>Play</button>
-      <p id="status" class="status-badge" role="status" aria-live="polite">Not paired</p>
+    <main class="stage">
+      <span class="grid-guide" aria-hidden="true"></span>
+      <section class="stage-inner">
+        <p id="stageLabel" class="micro-label">02 / DEVICE PAIRING</p>
+        <h1 id="hero">PAIR DEVICE</h1>
 
-      <form id="pair-form" hidden>
-        <label for="code">Pairing code from your phone</label>
-        <input id="code" name="code" type="text" inputmode="text" autocomplete="off"
-               autocapitalize="characters" spellcheck="false" maxlength="9"
-               placeholder="K7M2-Q9X4" required>
-        <button type="submit">Pair Device</button>
-      </form>
-      <p id="pair-error" role="alert" hidden></p>
+        <svg id="schematic" class="schematic" viewBox="0 0 520 64" aria-hidden="true">
+          <path d="M0 32H520" />
+          <path d="M16 24V40M32 28V36M48 20V44M64 26V38M80 30V34M96 24V40M112 28V36M128 22V42" class="state-pair" />
+          <path d="M240 14V50M256 20V44M272 26V38M288 30V34" class="state-pair" />
+          <path d="M392 18V46M408 24V40M424 28V36M440 30V34M456 26V38M472 22V42" class="state-pair" />
+          <path d="M228 16L252 32L228 48Z" class="state-play" />
+          <path d="M242 16V48M266 16V48" class="state-pause" />
+          <path d="M8 8H16M12 4V12M504 8H512M508 4V12M8 56H16M12 52V60M504 56H512M508 52V60" class="crosshairs" />
+        </svg>
+
+        <form id="pair-form">
+          <label for="code">PAIRING CODE FROM YOUR PHONE</label>
+          <input id="code" name="code" type="text" inputmode="text" autocomplete="off"
+                 autocapitalize="characters" spellcheck="false" maxlength="9"
+                 placeholder="K7M2-Q9X4" required>
+          <div class="chamfer pair-action">
+            <div class="chamfer-inner">
+              <button type="submit">CLAIM SESSION</button>
+            </div>
+          </div>
+        </form>
+        <p id="pair-error" role="alert" hidden></p>
+
+        <div id="switchWrap" class="chamfer switch-wrap" hidden>
+          <div class="chamfer-inner">
+            <span id="signalBar" class="signal-bar" aria-hidden="true" hidden></span>
+            <button id="toggle" type="button" hidden disabled>Play</button>
+          </div>
+        </div>
+        <p id="shortcut" class="shortcut" hidden>[SPACE] / [ENTER] TO TOGGLE</p>
+      </section>
+      <span class="grid-guide" aria-hidden="true"></span>
+    </main>
+
+    <footer class="utility-rail">
+      <div class="status-group">
+        <span class="micro-label">03 / STATUS</span>
+        <p id="status" class="status-line" role="status" aria-live="polite">Not paired</p>
+      </div>
       <button id="forget" type="button" class="link" hidden>Forget this phone</button>
-    </section>
-  </main>
+    </footer>
+  </div>
   <script src="/app.js" defer></script>
 </body>
 </html>

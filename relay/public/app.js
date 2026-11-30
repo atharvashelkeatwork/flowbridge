@@ -1,7 +1,7 @@
 "use strict";
 
-// Website state machine (spec §9). One button + one status line; the pair
-// controls are only visible while unpaired.
+// Website state machine (spec §9). The pair box is the only control until a
+// browser token exists; then it is replaced by one button + one status line.
 const els = {
   toggle: document.getElementById("toggle"),
   status: document.getElementById("status"),
@@ -9,6 +9,13 @@ const els = {
   code: document.getElementById("code"),
   pairError: document.getElementById("pair-error"),
   forget: document.getElementById("forget"),
+  presenceDot: document.getElementById("presenceDot"),
+  presenceLabel: document.getElementById("presenceLabel"),
+  stageLabel: document.getElementById("stageLabel"),
+  hero: document.getElementById("hero"),
+  switchWrap: document.getElementById("switchWrap"),
+  signalBar: document.getElementById("signalBar"),
+  shortcut: document.getElementById("shortcut"),
 };
 
 const STORAGE_KEY = "media-bridge";
@@ -72,9 +79,24 @@ function normalizeCode(raw) {
 
 function render() {
   const paired = Boolean(deviceId && webToken);
+  const active = presence && playback === "playing";
 
   els.pairForm.hidden = paired;
+  els.toggle.hidden = !paired;
+  els.switchWrap.hidden = !paired;
+  els.shortcut.hidden = !paired;
   els.forget.hidden = !paired;
+
+  els.stageLabel.textContent = paired ? "02 / AUDIO ACTUATOR" : "02 / DEVICE PAIRING";
+  els.hero.textContent = paired ? "CONTROL ROOM" : "PAIR DEVICE";
+  els.presenceLabel.textContent = active ? "PHONE PLAYING" : presence ? "PHONE ONLINE" : "OFFLINE";
+  els.presenceDot.className = `presence-dot${active ? " active" : presence ? " online" : ""}`;
+  els.toggle.dataset.state = playback === "playing" ? "pause" : "play";
+  els.switchWrap.dataset.active = active || Boolean(pending) ? "true" : "false";
+  els.signalBar.hidden = !paired || !(active || Boolean(pending));
+  if (document.body?.dataset) {
+    document.body.dataset.mode = !paired ? "pair" : playback === "playing" ? "pause" : "play";
+  }
 
   let label = "Play";
   let text = "Not paired";

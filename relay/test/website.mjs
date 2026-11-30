@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import WebSocket from "ws";
 
-const BASE = process.env.RELAY_URL ?? "https://media-bridge-relay.atharvashelkeatwork.workers.dev";
+const BASE = process.env.RELAY_URL ?? "https://flowbridge-relay.atharvashelkeatwork.workers.dev";
 const WS_BASE = BASE.replace(/^http/, "ws");
 const REGISTRATION_KEY = process.env.REGISTRATION_KEY;
 if (!REGISTRATION_KEY) throw new Error("REGISTRATION_KEY env var is required");
@@ -55,6 +55,7 @@ function createElement(id) {
     hidden: false,
     value: "",
     focused: false,
+    dataset: {},
     focus() {
       this.focused = true;
     },
@@ -171,17 +172,20 @@ function createWebsite({ stored = null, WebSocketClass = FakeWebSocket, fetchImp
     code: createElement("code"),
     pairError: createElement("pair-error"),
     forget: createElement("forget"),
+    presenceDot: createElement("presenceDot"),
+    presenceLabel: createElement("presenceLabel"),
+    stageLabel: createElement("stageLabel"),
+    hero: createElement("hero"),
+    switchWrap: createElement("switchWrap"),
+    signalBar: createElement("signalBar"),
+    shortcut: createElement("shortcut"),
   };
-  const byId = {
-    toggle: els.toggle,
-    status: els.status,
-    "pair-form": els.pairForm,
-    code: els.code,
-    "pair-error": els.pairError,
-    forget: els.forget,
-  };
+  const byId = Object.fromEntries(
+    Object.entries(els).map(([key, element]) => [key === "pairForm" ? "pair-form" : key === "pairError" ? "pair-error" : key, element]),
+  );
   const doc = eventTarget();
   doc.visibilityState = visibilityState;
+  doc.body = { dataset: {} };
   doc.getElementById = (id) => byId[id] ?? null;
   const win = eventTarget();
 
@@ -268,10 +272,29 @@ async function getCode(phone) {
 
 async function checkAssets() {
   assert.match(CSS_SOURCE, /color-scheme:\s*dark/, "BLACKPRINT dark theme");
-  assert.match(CSS_SOURCE, /#08080A/i, "obsidian background");
-  assert.match(CSS_SOURCE, /#FF4F00/i, "signal accent");
-  assert.match(CSS_SOURCE, /ui-monospace|JetBrains Mono/, "code input uses a monospace font");
-  assert.match(CSS_SOURCE, /"zero" 1/, "code input enables slashed zero");
+  for (const token of ["#08080A", "#111114", "#26262A", "#52525B", "#EAE6DF", "#7A7A82", "#FF4F00"]) {
+    assert.ok(CSS_SOURCE.toUpperCase().includes(token), `BLACKPRINT token ${token}`);
+  }
+  assert.match(CSS_SOURCE, /rgba\(255,\s*79,\s*0,\s*0\.08\)/, "hover tint token");
+  assert.match(CSS_SOURCE, /@font-face[\s\S]*?"Instrument Serif"/, "display font loaded");
+  assert.match(CSS_SOURCE, /@font-face[\s\S]*?"JetBrains Mono"/, "UI font loaded");
+  assert.match(CSS_SOURCE, /instrument-serif-latin-400-normal\.woff2/, "self-hosted display font file");
+  assert.match(CSS_SOURCE, /jetbrains-mono-latin-wght-normal\.woff2/, "self-hosted UI font file");
+  assert.match(CSS_SOURCE, /font-feature-settings:\s*"zero" 1/, "code input enables slashed zero");
+  assert.doesNotMatch(CSS_SOURCE, /data:image/, "icons avoid CSP-blocked data URLs");
+  assert.match(CSS_SOURCE, /min-height:\s*100dvh/, "full-viewport chassis");
+  assert.match(CSS_SOURCE, /clip-path:\s*polygon\(0 0, calc\(100% - var\(--cut\)\) 0/, "45-degree chamfer");
+  assert.match(CSS_SOURCE, /\.chamfer\s*\{[\s\S]*?padding:\s*1px/, "double-layer chamfer border");
+  assert.match(CSS_SOURCE, /\.micro-label[\s\S]*?color:\s*var\(--muted\)/, "static labels use Ash Steel");
+  assert.doesNotMatch(CSS_SOURCE, /border-radius|box-shadow|text-shadow|gradient|blur/i, "flat BLACKPRINT geometry");
+  assert.match(CSS_SOURCE, /\[hidden\]\s*\{\s*display:\s*none/, "hidden elements stay out of layout");
+  assert.ok(
+    HTML_SOURCE.indexOf('id="pair-form"') < HTML_SOURCE.indexOf('id="toggle"'),
+    "pair box comes before the Play button",
+  );
+  for (const id of ["presenceDot", "presenceLabel", "stageLabel", "hero", "schematic", "switchWrap", "signalBar", "shortcut", "status", "forget"]) {
+    assert.ok(HTML_SOURCE.includes(`id="${id}"`), `preserved/added UI hook ${id}`);
+  }
   assert.match(HTML_SOURCE, /<title>FlowBridge/, "FlowBridge title");
   assert.match(HTML_SOURCE, /rel="icon" href="\/favicon\.svg"/, "FlowBridge favicon");
   assert.match(HTML_SOURCE, /autocapitalize="characters"/, "code input autocapitalizes");
@@ -281,7 +304,7 @@ async function checkAssets() {
   for (const [path, needle] of [
     ["/", 'id="toggle"'],
     ["/app.js", "visibilitychange"],
-    ["/style.css", "#08080a"],
+    ["/style.css", "#08080A"],
     ["/favicon.svg", "#FF4F00"],
   ]) {
     const response = await fetch(new URL(path, BASE));
@@ -289,12 +312,28 @@ async function checkAssets() {
     assert.match(response.headers.get("content-security-policy") ?? "", /default-src 'self'/);
     assert.ok((await response.text()).includes(needle), `GET ${path} content`);
   }
+  for (const path of [
+    "/fonts/instrument-serif-latin-400-normal.woff2",
+    "/fonts/jetbrains-mono-latin-wght-normal.woff2",
+  ]) {
+    const response = await fetch(new URL(path, BASE));
+    assert.equal(response.status, 200, `GET ${path}`);
+    assert.match(response.headers.get("content-type") ?? "", /font/);
+  }
 }
 
 async function checkStatusRows(phone, code) {
   const site = createWebsite();
   assertRow(site, "Not paired", "Play", false);
   assert.equal(site.els.pairForm.hidden, false);
+  assert.equal(site.els.toggle.hidden, true, "Play button hidden before pairing");
+  assert.equal(site.els.switchWrap.hidden, true, "chamfered switch hidden before pairing");
+  assert.equal(site.els.shortcut.hidden, true, "shortcut hidden before pairing");
+  assert.equal(site.els.stageLabel.textContent, "02 / DEVICE PAIRING");
+  assert.equal(site.els.hero.textContent, "PAIR DEVICE");
+  assert.equal(site.els.presenceLabel.textContent, "OFFLINE");
+  assert.equal(site.els.presenceDot.className, "presence-dot");
+  assert.equal(site.doc.body.dataset.mode, "pair");
   assert.equal(site.els.forget.hidden, true);
 
   // Code entry uppercases, resolves ambiguous characters and inserts the dash.
@@ -315,6 +354,12 @@ async function checkStatusRows(phone, code) {
   site.els.code.value = `${code.slice(0, 4).toLowerCase()}-${code.slice(4).toLowerCase()}`;
   site.els.pairForm.fire("submit", { preventDefault() {} });
   await waitFor(() => site.els.pairForm.hidden, "pair form hidden after claim");
+  assert.equal(site.els.toggle.hidden, false, "Play button shown after pairing");
+  assert.equal(site.els.switchWrap.hidden, false, "chamfered switch shown after pairing");
+  assert.equal(site.els.shortcut.hidden, false, "shortcut shown after pairing");
+  assert.equal(site.els.stageLabel.textContent, "02 / AUDIO ACTUATOR");
+  assert.equal(site.els.hero.textContent, "CONTROL ROOM");
+  assert.equal(site.doc.body.dataset.mode, "play");
   assert.equal(site.els.forget.hidden, false);
   const siteSocket = await waitFor(
     () => site.sockets.find((s) => s.outbox.some((m) => m.type === "auth")),
@@ -322,6 +367,8 @@ async function checkStatusRows(phone, code) {
   );
   await waitFor(() => siteSocket.outbox.some((m) => m.type === "active"), "website active frame after auth_ok");
   await waitFor(() => site.els.status.textContent === "No media playing", "online/none row");
+  await waitFor(() => site.els.presenceLabel.textContent === "PHONE ONLINE", "online presence readout");
+  assert.equal(site.els.presenceDot.className, "presence-dot online");
   assertRow(site, "No media playing", "Play", true);
 
   // Returning to a visible tab gives keyboard users immediate control.
@@ -334,9 +381,18 @@ async function checkStatusRows(phone, code) {
   phone.ws.send(JSON.stringify({ v: 1, type: "state", status: "playing" }));
   await waitFor(() => site.els.toggle.textContent === "Pause", "playing label");
   assertRow(site, "Phone online", "Pause", true);
+  assert.equal(site.els.presenceLabel.textContent, "PHONE PLAYING");
+  assert.equal(site.els.presenceDot.className, "presence-dot active");
+  assert.equal(site.els.toggle.dataset.state, "pause");
+  assert.equal(site.els.switchWrap.dataset.active, "true");
+  assert.equal(site.els.signalBar.hidden, false);
+  assert.equal(site.doc.body.dataset.mode, "pause");
   phone.ws.send(JSON.stringify({ v: 1, type: "state", status: "paused" }));
   await waitFor(() => site.els.toggle.textContent === "Play", "paused label");
   assertRow(site, "Phone online", "Play", true);
+  assert.equal(site.els.presenceDot.className, "presence-dot online");
+  assert.equal(site.els.toggle.dataset.state, "play");
+  assert.equal(site.doc.body.dataset.mode, "play");
 
   async function tap() {
     const label = site.els.toggle.textContent;
@@ -432,8 +488,11 @@ function checkAuthErrorRows(stored) {
     assertRow(site, status, "Play", false);
     if (reason === "bad_token" || reason === "unknown_device") {
       assert.equal(site.els.pairForm.hidden, false);
+      assert.equal(site.els.toggle.hidden, true, "Play button hidden after token rejection");
       assert.equal(site.storage.has("media-bridge"), false);
     } else {
+      assert.equal(site.els.pairForm.hidden, true);
+      assert.equal(site.els.toggle.hidden, false, "Play button kept for retryable auth errors");
       assert.equal(site.storage.has("media-bridge"), true);
     }
   }

@@ -8,15 +8,26 @@ The system has three parts:
 
 - **Android app** (`android/`): foreground service + notification listener/media session control. Generates pairing codes, connects to the relay, executes toggle commands, reports playback state, and auto-stops only after 30 idle minutes when playback is paused/none.
 - **Relay** (`relay/`): Cloudflare Worker + Durable Objects. Authenticates phone/web sockets, stores web sessions, routes toggle/ack/state/presence/config/pair-claimed, enforces pairing rate limits, and reports capacity failures clearly.
-- **Website** (`relay/public/`): single-button BLACKPRINT UI. Pairs by code, sends toggle, shows presence/playback state, reconnects on visibility/network changes, and sends `active` on auth/visible tab.
+- **Website** (`relay/public/`): pair-first BLACKPRINT UI. A new browser shows only the pairing-code box; after a successful claim it becomes a single Play/Pause button with one status line. It sends toggle, shows presence/playback state, reconnects on visibility/network changes, and sends `active` on auth/visible tab.
 
 ## Current Status
 
 - Product name: **FlowBridge**; GitHub repo: `flowbridge`.
-- Deployed Worker service/URL (intentionally unchanged): `media-bridge-relay` at `https://media-bridge-relay.atharvashelkeatwork.workers.dev`.
-- Deployed Phase 5 Worker version: `95cf9c59-0118-4f48-9582-5ef3a5890ec6`.
+- Deployed Worker: `flowbridge-relay` at `https://flowbridge-relay.atharvashelkeatwork.workers.dev`.
+- Previous `media-bridge-relay` Worker remains deployed and unchanged as rollback URL.
+- Deployed Phase 6 Worker version: `221c9573-d397-4e28-b2d2-aff216e10693` (BLACKPRINT UI/font asset update 2026-12-01; prior pair-first version `d8dfcdcb-a7b2-4953-ae02-03230d44f330`; initial branded deploy `bf3de0d0-b97f-401c-9797-c80779ea3f24`; Phase 5 version `95cf9c59-0118-4f48-9582-5ef3a5890ec6`).
 - Source of truth: `plan/phone-media-control-plan-vFinal.md`; production operations: `plan/phone-media-control-plan-vProduction.md`.
 - Pinned versions, verification evidence and deployed version IDs are in `VERSIONS.md`.
+
+## Design System (THE BLACKPRINT)
+
+Both the website and the Android app implement the same flat, Swiss-industrial visual language. This is a visual-only layer: protocol, Durable Object logic, rate limits, pairing flow, DOM IDs/JS hooks and Android view/state bindings are unchanged.
+
+- **Tokens:** `#08080A` obsidian, `#111114` panel, `#26262A` hairline, `#52525B` active line, `#EAE6DF` paper, `#7A7A82` Ash Steel, `#FF4F00` signal orange. Hover tint is `rgba(255,79,0,0.08)`.
+- **Type:** **Instrument Serif** for display headings and **JetBrains Mono** for all interface text. The website self-hosts WOFF2 files in `relay/public/fonts/`; Android bundles TTFs in `android/app/src/main/res/font/`. OFL licenses are included in both places.
+- **Geometry:** zero rounded corners, shadows, elevation, gradients, blur or emojis. Every control uses a double-layer 45° chamfer with a 1px border. Website controls use clipped polygons; Android uses `ChamferedDrawable`.
+- **Website:** full-viewport chassis with a top telemetry rail, main stage and bottom utility rail. A new browser sees the pairing box first; after a successful claim the same stage becomes the single Play/Pause actuator. Static labels stay Ash Steel; orange is limited to small presence/active indicators and stays under 3% of the viewport.
+- **Android:** continuous edge-to-edge Swiss stack with system-bar/cutout insets applied to the scroll root. Pairing status and buttons are chamfered; the setup checklist uses vector icons; the footer is a compact telemetry strip. `NEW CODE`, `REVOKE WEB SESSIONS` and `RESET PAIRING` are three separate full-width buttons stacked with uniform 12dp gaps and the identical `PrimaryButton` / `ChamferedDrawable` treatment. The trailing weighted space in the scroll root keeps the footer reachable and unclipped on short screens.
 
 ## Repository Layout
 
@@ -88,7 +99,7 @@ Create `android/local.properties` (gitignored) with SDK path and keys as require
 
 ```properties
 sdk.dir=/home/atharva/Android/Sdk
-RELAY_URL=wss://media-bridge-relay.atharvashelkeatwork.workers.dev/ws
+RELAY_URL=wss://flowbridge-relay.atharvashelkeatwork.workers.dev/ws
 REGISTRATION_KEY=<same-registration-key>
 ```
 
@@ -110,7 +121,7 @@ npx wrangler secret put REGISTRATION_KEY   # once/manual
 npm run deploy
 ```
 
-Deploy updates static assets and worker code. Keep Cloudflare operations minimal when the service is in use: verify locally, deploy once, then run one short smoke check. Durable Object migrations are defined in `wrangler.toml`; do not rename/remove DO classes casually.
+Deploy updates static assets and worker code. `wrangler.toml` deploys the branded `flowbridge-relay` Worker; the old `media-bridge-relay` Worker is retained only for rollback. The new Worker has fresh Durable Object state, so reinstall the APK and re-pair after cutover. Keep Cloudflare operations minimal when the service is in use: verify locally, deploy once, then run one short smoke check. Durable Object migrations are defined in `wrangler.toml`; do not rename/remove DO classes casually.
 
 ## Tests
 
@@ -122,6 +133,8 @@ source ~/.nvm/nvm.sh && nvm use 26.13.1
 npm run typecheck
 npx vitest run
 ```
+
+The website and Android contract harnesses also assert the BLACKPRINT visual contract: exact tokens, self-hosted/bundled fonts, chamfer geometry, muted section labels, no rounded corners/shadows, edge-to-edge insets and preserved interface IDs. Functional assertions remain in place.
 
 ### Local end-to-end and website harnesses
 
@@ -143,14 +156,15 @@ cd android
 ./gradlew assembleDebug
 ```
 
-### Manual device checks (Phase 4/5)
+### Manual device checks (Phase 4/5; repeat after Phase 6 cutover)
 
-- Pair via typed code; phone countdown clears on `pair:claimed`.
+- Install the rebuilt APK pointing at `flowbridge-relay`, then pair via typed code; phone countdown clears on `pair:claimed`.
 - Toggle Spotify/YouTube Music from website; Space/Enter works after tab focus.
 - Pause on phone updates website within ~2s.
 - Nothing playing: first toggle may send media key / show no-session behavior; second may resume depending on player.
 - Airplane mode (Wi-Fi off): expect "Phone didn't respond" then "Phone offline" after relay silence deadline; pending toggle clears.
 - Wi-Fi/cellular switch reconnects; background/return browser tab recovers.
+- Toggle works with the screen locked; the service holds partial CPU/Wi-Fi locks and falls back to a media key if transport controls reject the command.
 - An audiobook left `playing` is never auto-stopped. A paused/none phone auto-stops after 30 idle minutes and can Resume from the notification.
 
 ## Pairing Flow

@@ -11,10 +11,12 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
@@ -66,6 +68,8 @@ class MediaBridgeService : Service() {
     private lateinit var relay: RelayClient
     private lateinit var observer: MediaStateObserver
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     private var idleRunnable: Runnable? = null
     private var lastActivityMs = System.currentTimeMillis()
     private var stopping = false
@@ -137,6 +141,37 @@ class MediaBridgeService : Service() {
         ListenerRegistry.setOnChanged { observer.accessChanged() }
         relay.start()
         scheduleIdleCheck()
+        acquireLocks()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun acquireLocks() {
+        if (wakeLock == null) {
+            val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FlowBridge:Relay").apply {
+                setReferenceCounted(false)
+                if (!isHeld) acquire()
+            }
+        }
+        if (wifiLock == null) {
+            val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            wifiLock = wifi?.createWifiLock(mode, "FlowBridge:Relay")?.apply {
+                setReferenceCounted(false)
+                if (!isHeld) acquire()
+            }
+        }
+    }
+
+    private fun releaseLocks() {
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+        wifiLock?.let { if (it.isHeld) it.release() }
+        wifiLock = null
     }
 
     private fun createChannel() {
@@ -215,6 +250,7 @@ class MediaBridgeService : Service() {
 
     private fun stopForIdle() {
         stopping = true
+        releaseLocks()
         showIdleNotification()
         stopSelf()
     }
@@ -242,6 +278,7 @@ class MediaBridgeService : Service() {
         if (intent?.action == ACTION_RESUME) {
             getSystemService(NotificationManager::class.java).cancel(IDLE_NOTIFICATION_ID)
         }
+        acquireLocks()
         markActivity()
         return START_STICKY
     }
@@ -250,6 +287,7 @@ class MediaBridgeService : Service() {
 
     override fun onDestroy() {
         stopping = true
+        releaseLocks()
         idleRunnable?.let { handler.removeCallbacks(it) }
         idleRunnable = null
         networkCallback?.let {

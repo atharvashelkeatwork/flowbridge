@@ -310,7 +310,7 @@ Show each item as done or not done, re-checked on every `onResume`.
 ### 8.2 `wrangler.toml` skeleton
 
 ```toml
-name = "media-bridge-relay"
+name = "flowbridge-relay"
 main = "src/index.ts"
 compatibility_date = "<pin to a real date in Phase 0>"
 
@@ -412,7 +412,7 @@ The global cap reads and writes **only** `global_fails`, never a count derived f
 
 Files: `public/index.html`, `public/app.js`, `public/style.css` (no inline scripts, to keep the CSP strict).
 
-- One centered large button. Label is **Play** unless `status` is `playing`, then **Pause**.
+- When paired, one centered large button is the primary control. Label is **Play** unless `status` is `playing`, then **Pause**. Before pairing, the pair box replaces it entirely.
 - While `presence` is offline (or not yet received), the page ignores any `state` for the label and shows the neutral label "Play" on a disabled button; it applies `state` only while the phone is online.
 - One status line:
 
@@ -435,11 +435,13 @@ Files: `public/index.html`, `public/app.js`, `public/style.css` (no inline scrip
 | Relay capacity unavailable | "Relay busy, try again shortly" | disabled |
 
 - Pair UI: text input (normalizes as in §5 step 4) plus "Pair" button; error text per §5. When tokens exist, hide it and show a small "Forget this phone" link (sends `logout`).
+- Pair-first layout (approved follow-up): a new browser sees only the pair box; a successful claim swaps it for the Play/Pause button without a reload. The card is vertically centered in the viewport (`min-height: 100dvh`), not merely horizontally centered.
 - On tap: generate `crypto.randomUUID()`, send `toggle`, set the pending state, start the 3 s timer, match by `id` on `ack`.
 - Auto-reconnect with exponential backoff and jitter. Also reconnect on `visibilitychange` (tab becomes visible) and on the browser `online` event, because mobile browsers suspend sockets.
 - Wrap all `localStorage` access in try/catch; render correctly if storage is empty or unavailable.
-- Use the fixed BLACKPRINT dark theme (obsidian `#08080A`, signal orange `#FF4F00`) with monospace/serif system font stacks; no third-party web fonts or assets.
-- Product name FlowBridge: page title "FlowBridge — Control Room", eyebrow "01 / FLOWBRIDGE", lightweight original SVG favicon/logo. The deployed Worker service name and URL stay `media-bridge-relay` to avoid breaking the paired app.
+- Use the fixed BLACKPRINT dark theme (obsidian `#08080A`, signal orange `#FF4F00`) with the approved self-hosted **Instrument Serif** display face and **JetBrains Mono** UI face (approved 2026-12-01 visual refactor; no runtime CDN requests). Keep static section labels Ash Steel (`#7A7A82`); orange is reserved for small live indicators and stays under 3% of the viewport.
+- Geometry is flat: zero rounded corners, shadows, gradients and blur. Buttons and the pairing panel use a double-layer 45° chamfer (1px border), and the page is a full-viewport Swiss chassis with a top telemetry rail, main stage and bottom utility rail.
+- Product name FlowBridge: page title "FlowBridge — Control Room", eyebrow "01 / FLOWBRIDGE", lightweight original SVG favicon/logo. The original deployment used `media-bridge-relay`; Phase 6 below adds the approved branded Worker `flowbridge-relay` without changing the Android `applicationId`.
 
 ---
 
@@ -505,6 +507,7 @@ The agent cannot drive Android Studio; all builds are CLI-only. Deploy the relay
 | 3. Android app | Kotlin app builds and installs; setup checklist; `RelayClient`; pairing UI | App registers, shows a code with countdown, reports online; "Revoke web sessions" and "Reset pairing" work against the deployed relay; network-change callback triggers reconnect |
 | 4. End-to-end. **Stop and report.** | Real phone + real browser | Pair via typed code; website toggles Spotify and YouTube Music; pausing on the phone updates the website within about 2 s; toggle with nothing playing gives the expected result (resume via media key or "No media playing"); airplane mode then toggle shows "Phone didn't respond" and eventually "Phone offline"; Wi-Fi to cellular switch reconnects within about 10 s; website idle in background tab recovers on return |
 | 5. Hardening (still v1) | `BootReceiver`, battery/OEM help text polished, usage check, CF-free optimizations, branding, idle auto-stop | Reboot restores control without opening the app; 24 h soak: Cloudflare dashboard shows well under 5% of the free daily request budget and no errors; adaptive heartbeat ladder active/recent/idle verified; quota-unavailable state is clear; final FlowBridge name/logo applied consistently; 30-min auto-stop never fires during playback and resumes from notification; documented findings on any missed toggles |
+| 6. Branded Worker URL (approved amendment) | Deploy `flowbridge-relay` with fresh DO state, set the same `REGISTRATION_KEY` on the new Worker, point Android `BuildConfig.RELAY_URL` at `wss://flowbridge-relay.atharvashelkeatwork.workers.dev/ws`, rebuild APK and re-pair. Keep old Worker as rollback. | Local typecheck/unit/website/android-contract/build/e2e pass with new URL in configs/docs/tests; one new Worker deploy with secret succeeds; one smoke check passes health + FlowBridge page + favicon + phone `auth_ok`/`config`; no state transfer attempted; old Worker untouched. |
 
 ---
 
@@ -544,10 +547,22 @@ FCM high-priority wake-up messages (keep the protocol push-friendly: the phone s
 
 ### Phase 5 backlog (approved; implemented in Phase 5)
 
-- [x] **Proper product name / branding:** final name is **FlowBridge**. Applied to the GitHub repo, Android app display name, website title/copy, docs and assets. The GitHub repo is `flowbridge`; the Android `applicationId` and Cloudflare Worker service/URL (`media-bridge-relay`) stay unchanged so existing installs/pairings and deployments keep working. Durable Object class bindings are unchanged.
+- [x] **Proper product name / branding:** final name is **FlowBridge**. Applied to the GitHub repo, Android app display name, website title/copy, docs and assets. At the end of Phase 5 the GitHub repo was `flowbridge`; the Android `applicationId` and Cloudflare Worker service/URL (`media-bridge-relay`) were unchanged. The Worker URL rename was approved separately in Phase 6 below.
 - [x] **Proper logo:** original BLACKPRINT-compatible mark in `assets/flowbridge-mark.svg`, `relay/public/favicon.svg`, Android legacy launcher, adaptive icon and notification small icon. No third-party marks or new dependencies.
 - [x] **Production plan doc:** `plan/phone-media-control-plan-vProduction.md` covers quota strategy, monitoring, rollback, secret rotation, releases, domain/TLS, abuse handling and support expectations.
 - [x] **30-min idle auto-stop (Option A):** stop the Android foreground service/WS after 30 minutes of no user/playback activity **only when playback is `paused` or `none`**. Activity that resets timer: toggle received/executed, playback state change, app foreground/Resume/reconnect/pair/reset action, pairing claimed. **Do not count** heartbeats, reconnect attempts, or a merely connected web tab. **Never auto-stop while `playing`** (supports long audiobooks/flow). On stop, shows a notification with **Resume** action; opening app/Resume restarts service.
+- [x] **Locked-screen toggle hardening:** while the foreground service runs, hold a partial CPU wake lock and low-latency Wi-Fi lock, release them on idle stop/destroy, fall back to a media key if locked-screen transport controls reject a command, and refresh playback state shortly after each toggle. Never auto-stop while `playing`.
+
+### Phase 6 backlog (approved 2026-11-30; branded Worker URL)
+
+- [x] **Rename the Cloudflare Worker URL:** deploy the same pinned code and assets as `flowbridge-relay` at `https://flowbridge-relay.atharvashelkeatwork.workers.dev`. Keep `media-bridge-relay` deployed and unchanged as the rollback URL. This supersedes the earlier Phase 5 decision to keep the Worker URL unchanged.
+- [x] **Fresh state, not DO transfer:** the new Worker gets fresh `Room`/`Directory` SQLite namespaces. Existing browser tokens and phone pairing do **not** carry over; re-pairing and reinstalling the APK with the new `BuildConfig.RELAY_URL` are required. This avoids four production deploys and touching the old Worker during cutover.
+- [x] **Secret handling:** set `REGISTRATION_KEY` on the new Worker using a gitignored temporary secrets file at deploy time. Never print, log or commit the key.
+- [x] **Minimal Cloudflare operations:** one `wrangler deploy` for the new Worker plus one short smoke check. No `wrangler tail` and no repeated production probes.
+- [x] **Pair-first website (approved follow-up):** hide the disabled Play button until tokens exist, show the pair box as the first control, and vertically center the card with `100dvh`. Folded into the Phase 6 commit; no protocol change.
+- [x] **BLACKPRINT UI fidelity (approved 2026-12-01):** visual-only refactor of `relay/public/` and the Android UI. Adds self-hosted Instrument Serif + JetBrains Mono, double-layer 45° chamfers, full-viewport Swiss website rails, Android edge-to-edge insets, `ChamferedDrawable`, vector checklist icons and a compact telemetry footer. The three pairing actions stay stacked as full-width `PrimaryButton` controls with uniform 12dp gaps and the identical chamfer treatment, keeping the footer scroll-accessible. Protocol, Durable Object logic, rate limits, pairing flow, DOM IDs/JS hooks, Android ids/state bindings and secrets are unchanged. Font OFL licenses are bundled; no new runtime dependencies. Folded into the amended Phase 6 commit.
+
+Phase 6 acceptance tests: local typecheck/unit/website/android-contract/build/e2e pass; config/docs/test defaults use the new URL; the new Worker deploys once; one smoke check confirms `/api/health`, FlowBridge page, `/favicon.svg` and one phone WebSocket `auth_ok` + `config`. The website harness also checks pair-first visibility and viewport centering. The old Worker remains available for rollback. Re-pairing on the phone is a user-visible cutover step and is recorded in `VERSIONS.md`.
 
 ---
 
@@ -562,7 +577,7 @@ FCM high-priority wake-up messages (keep the protocol push-friendly: the phone s
 | Custom domain? | **No**, `*.workers.dev` is fine |
 | FCM in v1? | **No**, defer; add only if missed taps are observed |
 | Product name? | **FlowBridge** |
-| Rename scope? | GitHub repo renamed to `flowbridge`; Cloudflare Worker name/URL and Android `applicationId` unchanged |
+| Rename scope? | GitHub repo renamed to `flowbridge`; Android `applicationId` unchanged. Phase 6 adds branded Worker `flowbridge-relay`; old `media-bridge-relay` remains as rollback URL. |
 | Auto-stop while playing? | **Never**; 30-minute idle stop applies only to `paused`/`none` |
 
 ---

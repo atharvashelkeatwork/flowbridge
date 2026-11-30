@@ -13,7 +13,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import WebSocket from "ws";
 
-const BASE = process.env.RELAY_URL ?? "https://media-bridge-relay.atharvashelkeatwork.workers.dev";
+const BASE = process.env.RELAY_URL ?? "https://flowbridge-relay.atharvashelkeatwork.workers.dev";
 const WS_BASE = BASE.replace(/^http/, "ws");
 const REGISTRATION_KEY = process.env.REGISTRATION_KEY;
 if (!REGISTRATION_KEY) throw new Error("REGISTRATION_KEY env var is required");
@@ -21,7 +21,9 @@ if (!REGISTRATION_KEY) throw new Error("REGISTRATION_KEY env var is required");
 const android = new URL("../../android/app/src/main/", import.meta.url);
 const readSource = (path) => readFileSync(new URL(path, android), "utf8");
 const mainActivity = readSource("java/com/example/mediabridge/MainActivity.kt");
+const chamfer = readSource("java/com/example/mediabridge/ChamferedDrawable.kt");
 const relayClient = readSource("java/com/example/mediabridge/RelayClient.kt");
+const observer = readSource("java/com/example/mediabridge/MediaStateObserver.kt");
 const service = readSource("java/com/example/mediabridge/MediaBridgeService.kt");
 const manifest = readSource("AndroidManifest.xml");
 const credentials = readSource("java/com/example/mediabridge/Credentials.kt");
@@ -47,21 +49,50 @@ function checkAndroidSource() {
   assert.match(mainActivity, /fun onPairClaimed\(\)/, "pair claimed callback");
   assert.match(mainActivity, /Browser paired successfully/, "pair claimed UI");
   assert.match(layout, /android:id="@\+id\/pairingSection"/, "pairing section id");
-  assert.match(styles, /@drawable\/section_card/, "console-style section cards");
-  assert.match(layout, /@drawable\/top_accent/, "console-style top accent");
-  assert.match(styles, /name="SectionCard"/, "section card style");
-  assert.match(colors, /#08080A/, "BLACKPRINT obsidian");
-  assert.match(colors, /#FF4F00/, "BLACKPRINT accent");
+  assert.match(layout, /android:id="@\+id\/rootScroll"/, "edge-to-edge scroll root");
+  assert.match(mainActivity, /WindowCompat\.setDecorFitsSystemWindows\(window, false\)/, "edge-to-edge window");
+  assert.match(mainActivity, /WindowInsetsCompat\.Type\.systemBars\(\)/, "system-bar insets applied");
+  assert.match(mainActivity, /ChamferedDrawable\(/, "BLACKPRINT chamfer drawable");
+  assert.match(chamfer, /class ChamferedDrawable/, "Kotlin chamfer implementation");
+  assert.match(mainActivity, /R\.id\.pairingStatus/, "chamfered pairing status");
+  assert.match(mainActivity, /R\.id\.newCode/, "chamfered New code button");
+  assert.match(mainActivity, /R\.id\.revoke/, "chamfered Revoke button");
+  assert.match(mainActivity, /R\.id\.reset/, "chamfered Reset button");
+  assert.match(layout, /style="@style\/HeroTitle"/, "display hero type");
   assert.match(layout, /style="@style\/SectionLabel"/, "section labels");
   assert.match(layout, /style="@style\/PrimaryButton"/, "large minimum-height buttons");
-  assert.match(styles, /15sp/, "readable checklist text");
-  assert.match(layout, /@drawable\/code_background/, "pairing code panel");
+  assert.match(layout, /android:id="@\+id\/checklist"/, "checklist container");
+  for (const row of ["checkCredentials", "checkNotifications", "checkAccess", "checkBattery", "checkAutostart"]) {
+    assert.match(layout, new RegExp(`android:id="@\\+id/${row}"`), `vector checklist row ${row}`);
+  }
+  assert.match(mainActivity, /R\.drawable\.ic_check_box/, "checked vector icon");
+  assert.match(mainActivity, /R\.drawable\.ic_check_empty/, "unchecked vector icon");
+  assert.match(mainActivity, /R\.drawable\.ic_check_pending/, "pending vector icon");
+  assert.doesNotMatch(layout, /[✓○]/, "no glyph checklist markers");
+
+  assert.match(styles, /@font\/instrument_serif_regular/, "bundled Instrument Serif");
+  assert.match(styles, /@font\/jetbrains_mono_regular/, "bundled JetBrains Mono");
+  assert.match(styles, /name="SectionLabel"[\s\S]*?@color\/muted_text/, "static section labels are Ash Steel");
+  assert.match(styles, /name="HeroTitle"[\s\S]*?@font\/instrument_serif_regular/, "hero uses display face");
   assert.match(styles, /56dp/, "56dp button height");
-  assert.match(styles, /@drawable\/button_outline/, "console-style button contrast");
-  assert.match(colors, /<color name="code_background">/, "light-mode code panel color");
-  assert.match(nightColors, /<color name="code_background">/, "dark-mode code panel color");
-  assert.match(colors, /<color name="panel">/, "light-mode card color");
-  assert.match(nightColors, /<color name="panel">/, "dark-mode card color");
+  assert.match(colors, /#08080A/, "BLACKPRINT obsidian");
+  assert.match(colors, /#FF4F00/, "BLACKPRINT accent");
+  assert.match(colors, /<color name="accent_tint">#14FF4F00/, "8% orange hover tint");
+  assert.match(nightColors, /<color name="accent_tint">#14FF4F00/, "night tokens mirror the base");
+  for (const [path] of [
+    ["res/font/instrument_serif_regular.ttf"],
+    ["res/font/jetbrains_mono_regular.ttf"],
+    ["res/drawable/ic_check_box.xml"],
+    ["res/drawable/ic_check_empty.xml"],
+    ["res/drawable/ic_check_pending.xml"],
+  ]) {
+    assert.ok(existsSync(new URL(path, android)), `bundled asset ${path}`);
+  }
+  for (const stale of ["section_card", "top_accent", "button_outline", "button_accent"]) {
+    assert.ok(!existsSync(new URL(`res/drawable/${stale}.xml`, android)), `removed legacy drawable ${stale}`);
+  }
+  assert.match(colors, /<color name="code_background">/, "code panel token");
+  assert.match(nightColors, /<color name="code_background">/, "night code panel token");
 
   assert.match(credentials, /Cipher\.getInstance\("AES\/GCM\/NoPadding"\)/, "valid AES-GCM transformation");
   assert.doesNotMatch(credentials, /AES\/\$\{KeyProperties\.KEY_ALGORITHM_AES\}/, "no double-AES transformation");
@@ -85,6 +116,11 @@ function checkAndroidSource() {
   assert.match(service, /onLost\(network: Network\) = relay\.reconnectNow\(\)/);
   assert.match(service, /onLinkPropertiesChanged/, "network changes trigger reconnect");
   assert.match(service, /FOREGROUND_SERVICE_TYPE_SPECIAL_USE/);
+  assert.match(service, /PARTIAL_WAKE_LOCK, "FlowBridge:Relay"/, "persistent CPU wake lock while service runs");
+  assert.match(service, /createWifiLock\(/, "low-latency Wi-Fi lock while service runs");
+  assert.match(service, /releaseLocks\(\)/, "locks released on idle stop and destroy");
+  assert.match(observer, /runCatching \{ sendMediaKey\(\) \}/, "media-key fallback when locked-screen controls fail");
+  assert.match(observer, /postDelayed\(\{ forceEmit\(\) \}, 700L\)/, "post-toggle state refresh");
 
   assert.match(manifest, /android:allowBackup="false"/);
   assert.match(manifest, /BIND_NOTIFICATION_LISTENER_SERVICE/);

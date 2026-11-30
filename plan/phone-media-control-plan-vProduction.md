@@ -6,8 +6,8 @@ Status: Phase 5 hardening plan. This document is operational guidance for the cu
 
 - Product name: **FlowBridge**.
 - Purpose: control one phone's media playback from a minimal browser page without breaking the user's flow.
-- Deployment: single Cloudflare Worker `media-bridge-relay` at `https://media-bridge-relay.atharvashelkeatwork.workers.dev`.
-- GitHub repo: `flowbridge`. The Worker service name, URL, Durable Object class bindings and Android `applicationId` are unchanged to preserve installs, pairings and deployments.
+- Deployment: Cloudflare Worker `flowbridge-relay` at `https://flowbridge-relay.atharvashelkeatwork.workers.dev`. The previous `media-bridge-relay` Worker remains deployed and unchanged as the rollback URL.
+- GitHub repo: `flowbridge`. Android `applicationId` and Durable Object class names are unchanged. The Worker URL was renamed in the approved Phase 6 amendment; fresh Durable Object state on the new Worker means the phone must be re-paired and the APK reinstalled.
 - In scope: one phone, one browser token set per phone (max five), HTTPS/WSS only, BLACKPRINT theme, adaptive heartbeat, 30-minute idle auto-stop that never interrupts playback.
 - Out of scope: Firebase/FCM, user accounts, multiple phones, track title/artist, custom domain, UI frameworks, extra dependencies beyond `VERSIONS.md`.
 
@@ -94,6 +94,8 @@ npm run deploy
 
 Keep Cloudflare operations minimal when the user is actively using the service: deploy once from verified code and run one short smoke check, not repeated probes.
 
+Phase 6 cutover (already applied): `relay/wrangler.toml` names `flowbridge-relay`; the new Worker was deployed once with `REGISTRATION_KEY` supplied through a gitignored temporary `--secrets-file`. It has fresh `Room`/`Directory` namespaces, so browser tokens and phone pairing do not carry over. Update gitignored `android/local.properties` to the new WSS URL, rebuild/reinstall the debug APK, generate a new code on the phone and pair once from the new website. Do not publish the APK. The old `media-bridge-relay` Worker was not changed and is the rollback URL; rolling back requires pointing the app back to the old URL and reinstalling/re-pairing.
+
 Rollback:
 
 1. Identify the last known-good Worker version in the Cloudflare dashboard or deploy history. Known-good pre-debug version: `055415c9-a404-482d-af63-620dcb5ef286`.
@@ -109,6 +111,7 @@ Durable Object schema changes require a migration and must not be attempted casu
 - Commit phase work only after its acceptance checks pass, per `AGENTS.md`.
 - Release identifiers: git commit hash plus the Cloudflare Worker version ID returned by `wrangler deploy`. Record the deployed version ID in `VERSIONS.md`.
 - Android `versionCode`/`versionName` live in `android/app/build.gradle.kts`; bump them for user-visible releases.
+- Website fonts are self-hosted under `relay/public/fonts/` and served by the same Worker; the CSP remains `default-src 'self'` with no external font CDN. Android fonts are bundled in `android/app/src/main/res/font/`. OFL license files stay with both copies; do not replace them with CDN links.
 - Debug APKs are for local installation only; do not publish or share them.
 
 ## 8. Domain and TLS
@@ -134,6 +137,7 @@ Durable Object schema changes require a migration and must not be attempted casu
 | "Not paired" | Phone app permissions checklist and New code | Complete notifications/access/battery steps, generate a fresh code, pair once |
 | "Phone offline" | Phone network, foreground service notification, battery exemption | Toggle Wi-Fi/cellular or wait for reconnect; app reconnect resets backoff |
 | "Phone didn't respond" | Phone media app and notification access | Retry; on Samsung/OEM check notification access and autostart |
+| Toggle fails only while locked | Media session and wake locks | Service holds partial CPU/Wi-Fi locks; locked-screen transport errors fall back to a media key and state refreshes after the toggle |
 | "Relay busy, try again shortly" | Cloudflare Durable Object requests for the UTC day | Wait for quota reset or reduce probes; check `/api/health` once |
 | No auto-stop during an audiobook | Playback state | By design: `playing` always postpones the idle check |
 | Auto-stop happened while paused | 30 minutes without user/playback activity | Tap Resume in the notification or open the app |
