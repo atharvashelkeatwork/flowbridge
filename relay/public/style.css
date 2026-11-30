@@ -1,21 +1,27 @@
 :root {
   color-scheme: light dark;
-  --bg: #f5f6f8;
+  --bg: #f2f4f8;
   --fg: #16181d;
   --muted: #5f6570;
   --accent: #0b63ce;
+  --accent-warm: #ff9900;
   --danger: #b42318;
   --panel: #ffffff;
+  --border: #d6dbe4;
+  --status-bg: #eef3fa;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #101216;
+    --bg: #0d1117;
     --fg: #f2f4f7;
     --muted: #a6adb8;
     --accent: #6ea8fe;
+    --accent-warm: #ffb84d;
     --danger: #ff8a80;
-    --panel: #1c1f25;
+    --panel: #171b22;
+    --border: #303744;
+    --status-bg: #202733;
   }
 }
 
@@ -25,7 +31,10 @@ html, body { height: 100%; }
 
 body {
   margin: 0;
-  background: var(--bg);
+  background:
+    radial-gradient(circle at 12% 12%, rgb(11 99 206 / 12%), transparent 32rem),
+    radial-gradient(circle at 88% 88%, rgb(255 153 0 / 10%), transparent 28rem),
+    var(--bg);
   color: var(--fg);
   font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
   display: grid;
@@ -33,19 +42,40 @@ body {
 }
 
 main {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 1rem;
-  padding: 2rem;
-  width: min(100%, 26rem);
+  padding: 2rem 1rem;
+  width: min(100%, 30rem);
+}
+
+.card {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  padding: 1.75rem 1.5rem 1.5rem;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  box-shadow: 0 18px 48px rgb(0 0 0 / 14%);
+}
+
+.card-top {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 5px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-warm));
+}
+
+h1 {
+  margin: 0 0 1.25rem;
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
 }
 
 #toggle {
   width: 100%;
   min-height: 7rem;
   border: 0;
-  border-radius: 1.25rem;
+  border-radius: 0.9rem;
   background: var(--accent);
   color: #fff;
   font-size: 2.5rem;
@@ -55,7 +85,15 @@ main {
 }
 
 @media (prefers-color-scheme: dark) {
-  #toggle { color: #101216; }
+  #toggle { color: #0d1117; }
+}
+
+#toggle:focus-visible,
+#code:focus-visible,
+#pair-form button:focus-visible,
+.link:focus-visible {
+  outline: 3px solid var(--accent-warm);
+  outline-offset: 3px;
 }
 
 #toggle:disabled {
@@ -65,9 +103,16 @@ main {
 }
 
 #status {
-  margin: 0;
+  margin: 1rem auto 0;
+  padding: 0.35rem 0.9rem;
+  display: table;
   min-height: 1.5rem;
-  color: var(--muted);
+  color: var(--fg);
+  background: var(--status-bg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.9375rem;
+  font-weight: 600;
   text-align: center;
 }
 
@@ -75,9 +120,10 @@ main {
   display: grid;
   gap: 0.75rem;
   width: 100%;
+  margin-top: 1.25rem;
   padding: 1rem;
+  border: 1px solid var(--border);
   border-radius: 0.75rem;
-  background: var(--panel);
 }
 
 #pair-form[hidden], #pair-error[hidden], #forget[hidden] { display: none; }
@@ -87,14 +133,21 @@ main {
 #code {
   width: 100%;
   padding: 0.75rem;
-  border: 1px solid var(--muted);
+  border: 1px solid var(--border);
   border-radius: 0.5rem;
-  background: transparent;
+  background: var(--status-bg);
   color: var(--fg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   font-size: 1.5rem;
-  letter-spacing: 0.12em;
+  font-weight: 700;
+  font-feature-settings: "zero" 1;
+  font-variant-ligatures: none;
+  letter-spacing: 0.14em;
   text-align: center;
+  text-transform: uppercase;
 }
+
+#code::placeholder { color: var(--muted); opacity: 0.75; }
 
 #pair-form button {
   padding: 0.75rem;
@@ -103,12 +156,24 @@ main {
   background: var(--accent);
   color: #fff;
   font-size: 1rem;
+  font-weight: 600;
   cursor: pointer;
 }
 
-#pair-error { margin: 0; color: var(--danger); text-align: center; }
+@media (prefers-color-scheme: dark) {
+  #pair-form button { color: #0d1117; }
+}
+
+#pair-error {
+  margin: 0.75rem 0 0;
+  color: var(--danger);
+  text-align: center;
+  font-size: 0.9375rem;
+}
 
 .link {
+  display: block;
+  margin: 1rem auto 0;
   border: 0;
   background: none;
   color: var(--muted);

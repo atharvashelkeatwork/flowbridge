@@ -2,88 +2,134 @@
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="?android:attr/windowBackground"
+    android:clipToPadding="false"
     android:fillViewport="true">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="24dp"
+        android:paddingStart="20dp"
+        android:paddingTop="20dp"
+        android:paddingEnd="20dp"
+        android:paddingBottom="32dp"
         android:gravity="center_horizontal">
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="6dp"
+            android:background="@drawable/top_accent"
+            android:layout_marginBottom="16dp" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="@string/app_name"
-            android:textSize="26sp"
+            android:textSize="28sp"
             android:textStyle="bold"
-            android:layout_marginBottom="16dp" />
+            android:layout_marginBottom="4dp" />
 
         <TextView
-            android:id="@+id/checklist"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:textSize="15sp"
-            android:lineSpacingExtra="4dp" />
+            style="@style/BodyText"
+            android:text="Control media from any browser"
+            android:textColor="@color/muted_text"
+            android:layout_marginBottom="20dp" />
 
-        <Button
-            android:id="@+id/notificationPermission"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Allow notifications" />
+        <LinearLayout style="@style/SectionCard">
+            <TextView
+                style="@style/SectionLabel"
+                android:layout_marginTop="0dp"
+                android:text="Setup" />
 
-        <Button
-            android:id="@+id/notificationAccess"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Enable notification access" />
+            <TextView
+                android:id="@+id/checklist"
+                style="@style/BodyText"
+                android:text="Checking setup…" />
 
-        <Button
-            android:id="@+id/battery"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Disable battery optimization" />
+            <Button
+                android:id="@+id/notificationPermission"
+                style="@style/PrimaryButton"
+                android:text="Allow notifications"
+                android:textAllCaps="false" />
 
-        <TextView
-            android:id="@+id/code"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="No code yet"
-            android:textSize="40sp"
-            android:textStyle="bold"
-            android:letterSpacing="0.12"
-            android:layout_marginTop="24dp" />
+            <Button
+                android:id="@+id/notificationAccess"
+                style="@style/PrimaryButton"
+                android:text="Enable notification access"
+                android:textAllCaps="false" />
 
-        <TextView
-            android:id="@+id/countdown"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Tap New code to pair a browser" />
+            <Button
+                android:id="@+id/battery"
+                style="@style/PrimaryButton"
+                android:text="Disable battery optimization"
+                android:textAllCaps="false" />
+        </LinearLayout>
 
-        <Button
-            android:id="@+id/newCode"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="New code" />
+        <LinearLayout
+            android:id="@+id/pairingSection"
+            style="@style/SectionCard"
+            android:visibility="gone">
 
-        <Button
-            android:id="@+id/revoke"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Revoke web sessions" />
+            <TextView
+                style="@style/SectionLabel"
+                android:layout_marginTop="0dp"
+                android:text="Pairing" />
 
-        <Button
-            android:id="@+id/reset"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Reset pairing" />
+            <TextView
+                android:id="@+id/code"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/code_background"
+                android:gravity="center"
+                android:letterSpacing="0.12"
+                android:text="No code yet"
+                android:textColor="@color/code_text"
+                android:textSize="44sp"
+                android:textStyle="bold"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="4dp" />
 
-        <TextView
-            android:id="@+id/debug"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Debug: connecting…"
-            android:textSize="13sp"
-            android:layout_marginTop="20dp" />
+            <TextView
+                android:id="@+id/countdown"
+                style="@style/BodyText"
+                android:gravity="center"
+                android:text="Tap New code to pair a browser"
+                android:textColor="@color/muted_text"
+                android:textSize="16sp" />
+
+            <Button
+                android:id="@+id/newCode"
+                style="@style/PrimaryButton"
+                android:text="New code"
+                android:textAllCaps="false"
+                android:layout_marginTop="12dp" />
+
+            <Button
+                android:id="@+id/revoke"
+                style="@style/PrimaryButton"
+                android:text="Revoke web sessions"
+                android:textAllCaps="false" />
+
+            <Button
+                android:id="@+id/reset"
+                style="@style/PrimaryButton"
+                android:text="Reset pairing"
+                android:textAllCaps="false" />
+        </LinearLayout>
+
+        <LinearLayout style="@style/SectionCard">
+            <TextView
+                style="@style/SectionLabel"
+                android:layout_marginTop="0dp"
+                android:text="Debug" />
+
+            <TextView
+                android:id="@+id/debug"
+                style="@style/BodyText"
+                android:text="Debug: connecting…"
+                android:textColor="@color/muted_text"
+                android:textSize="15sp" />
+        </LinearLayout>
     </LinearLayout>
 </ScrollView>

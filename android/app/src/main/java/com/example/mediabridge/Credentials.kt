@@ -50,7 +50,7 @@ object Credentials {
         val bytes = file.readBytes()
         if (bytes.size <= IV_BYTES) return null
         return try {
-            val cipher = Cipher.getInstance("AES/${KeyProperties.KEY_ALGORITHM_AES}/${KeyProperties.BLOCK_MODE_GCM}/${KeyProperties.ENCRYPTION_PADDING_NONE}")
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, keystoreKey(), GCMParameterSpec(TAG_BITS, bytes.copyOfRange(0, IV_BYTES)))
             val json = JSONObject(String(cipher.doFinal(bytes.copyOfRange(IV_BYTES, bytes.size)), Charsets.UTF_8))
             Values(
@@ -71,7 +71,7 @@ object Credentials {
             values.pendingToken?.let { put("pendingToken", it) }
         }
         val iv = SecureRandom().generateSeed(IV_BYTES)
-        val cipher = Cipher.getInstance("AES/${KeyProperties.KEY_ALGORITHM_AES}/${KeyProperties.BLOCK_MODE_GCM}/${KeyProperties.ENCRYPTION_PADDING_NONE}")
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, keystoreKey(), GCMParameterSpec(TAG_BITS, iv))
         val ciphertext = cipher.doFinal(json.toString().toByteArray(Charsets.UTF_8))
         dataFile().writeBytes(iv + ciphertext)
@@ -119,6 +119,7 @@ object Credentials {
         )
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setRandomizedEncryptionRequired(false)
             .setKeySize(256)
             .setInvalidatedByBiometricEnrollment(false)
             .build()

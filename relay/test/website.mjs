@@ -49,7 +49,20 @@ function eventTarget() {
 }
 
 function createElement(id) {
-  return { id, textContent: "", hidden: false, value: "", ...eventTarget() };
+  return {
+    id,
+    textContent: "",
+    hidden: false,
+    value: "",
+    focused: false,
+    focus() {
+      this.focused = true;
+    },
+    blur() {
+      this.focused = false;
+    },
+    ...eventTarget(),
+  };
 }
 
 async function relayFetch(input, init) {
@@ -255,6 +268,9 @@ async function getCode(phone) {
 
 async function checkAssets() {
   assert.match(CSS_SOURCE, /prefers-color-scheme/, "CSS respects light/dark mode");
+  assert.match(CSS_SOURCE, /ui-monospace/, "code input uses a monospace font");
+  assert.match(CSS_SOURCE, /"zero" 1/, "code input enables slashed zero");
+  assert.match(HTML_SOURCE, /autocapitalize="characters"/, "code input autocapitalizes");
   assert.doesNotMatch(HTML_SOURCE, /<script(?![^>]*\bsrc=)[^>]*>/i, "no inline scripts");
 
   for (const [path, needle] of [
@@ -275,12 +291,18 @@ async function checkStatusRows(phone, code) {
   assert.equal(site.els.pairForm.hidden, false);
   assert.equal(site.els.forget.hidden, true);
 
+  // Code entry uppercases, resolves ambiguous characters and inserts the dash.
+  site.els.code.value = "k7m2o9i4x";
+  site.els.code.fire("input");
+  assert.equal(site.els.code.value, "K7M2-0914", "code input formatting and 8-character cap");
+
   // Pair claim 429 keeps the stored tokens (none here) and shows the rate message.
   site.setFetch(async () => ({ ok: false, status: 429, json: async () => ({ reason: "rate_limited" }) }));
   site.els.code.value = "00000000";
   site.els.pairForm.fire("submit", { preventDefault() {} });
   await waitFor(() => site.els.status.textContent === "Too many attempts, try again later", "pair claim 429 row");
   assert.equal(site.els.pairError.hidden, false);
+  assert.match(site.els.pairError.textContent, /Wait 15 minutes before trying a new code/, "clearer rate-limit guidance");
   site.setFetch(relayFetch);
 
   // Pair with a lowercase, hyphenated code to exercise normalization.
@@ -295,6 +317,12 @@ async function checkStatusRows(phone, code) {
   await waitFor(() => site.els.status.textContent === "No media playing", "online/none row");
   assertRow(site, "No media playing", "Play", true);
 
+  // Returning to a visible tab gives keyboard users immediate control.
+  site.els.toggle.blur();
+  site.doc.visibilityState = "visible";
+  site.doc.fire("visibilitychange");
+  assert.equal(site.els.toggle.focused, true, "toggle focused on visible tab");
+
   // Online playing/paused rows come from real phone state messages.
   phone.ws.send(JSON.stringify({ v: 1, type: "state", status: "playing" }));
   await waitFor(() => site.els.toggle.textContent === "Pause", "playing label");
@@ -305,6 +333,7 @@ async function checkStatusRows(phone, code) {
 
   async function tap() {
     const label = site.els.toggle.textContent;
+    site.els.toggle.focus();
     site.els.toggle.fire("click");
     assert.equal(site.els.status.textContent, "Sending…", "pending status after tap");
     assert.equal(site.els.toggle.disabled, true, "button disabled while pending");
@@ -325,6 +354,7 @@ async function checkStatusRows(phone, code) {
   ack(sent.id, "played", "playing");
   await waitFor(() => site.els.toggle.textContent === "Pause", "played ack label");
   assertRow(site, "Phone online", "Pause", true);
+  assert.equal(site.els.toggle.focused, true, "toggle refocused after ack for repeated Space presses");
 
   sent = await tap();
   ack(sent.id, "key_sent");
@@ -360,6 +390,13 @@ async function checkStatusRows(phone, code) {
   phone.ws.close();
   await waitFor(() => site.els.status.textContent === "Phone offline", "presence offline row");
   assertRow(site, "Phone offline", "Play", false);
+
+  // A visible tab keeps the focus request until the button becomes usable.
+  site.els.toggle.blur();
+  site.doc.fire("visibilitychange");
+  assert.equal(site.els.toggle.focused, false, "disabled button is not focused yet");
+  siteSocket.receive({ v: 1, type: "presence", online: true });
+  assert.equal(site.els.toggle.focused, true, "toggle focused when re-enabled");
 
   // visibilitychange must reconnect immediately, not wait for backoff.
   siteSocket.close();
@@ -414,7 +451,7 @@ async function run() {
       }
     }
   }
-  console.log("website checks passed: assets + 15 status-table rows + toggle flow + visibilitychange reconnect");
+  console.log("website checks passed: assets + 15 status-table rows + toggle flow + keyboard focus + visibilitychange reconnect");
 }
 
 try {

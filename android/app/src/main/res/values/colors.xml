@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="button_background">#2E5AAC</color>
+    <color name="button_text">#FFFFFF</color>
+    <color name="section_text">#2E5AAC</color>
+    <color name="code_background">#E8F0FE</color>
+    <color name="code_text">#1E3E7A</color>
+    <color name="muted_text">#4A5568</color>
+    <color name="divider">#D0D7E5</color>
+    <color name="panel">#FFFFFF</color>
+</resources>

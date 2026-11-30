@@ -26,6 +26,7 @@ let playback = "none";
 let pending = null; // { id, timer }
 let notice = null; // short-lived status text, e.g. "Phone didn't respond"
 let authIssue = null; // "rate_limited" | "timeout"
+let focusOnReady = false; // keyboard users can take control immediately
 
 function readStored() {
   try {
@@ -104,6 +105,22 @@ function render() {
   els.toggle.textContent = label;
   els.toggle.disabled = !enabled;
   els.status.textContent = text;
+
+  if (focusOnReady && !els.toggle.disabled) {
+    els.toggle.focus();
+    focusOnReady = false;
+  }
+}
+
+function focusToggle() {
+  focusOnReady = false;
+  if (document.visibilityState !== "visible") return;
+  if (!deviceId || !webToken || !els.pairForm.hidden) return;
+  if (els.toggle.disabled) {
+    focusOnReady = true;
+    return;
+  }
+  els.toggle.focus();
 }
 
 function setNotice(text) {
@@ -260,6 +277,7 @@ function tap() {
       setNotice("Phone didn't respond");
     }, ACK_TIMEOUT_MS),
   };
+  if (document.visibilityState === "visible") focusOnReady = true;
   render();
 }
 
@@ -279,6 +297,7 @@ async function claimCode(raw) {
       authIssue = null;
       scheduleReconnect(true);
       connect();
+      focusToggle();
       render();
       return;
     }
@@ -286,7 +305,7 @@ async function claimCode(raw) {
       bad_format: "Enter the 8-character code",
       invalid_or_expired: "Code invalid or expired",
       phone_offline: "Phone is offline",
-      rate_limited: "Too many attempts, try again later",
+      rate_limited: "Too many attempts. Wait 15 minutes before trying a new code.",
     };
     if (body.reason === "rate_limited") authIssue = "rate_limited";
     els.pairError.textContent = messages[body.reason] || "Couldn't pair";
@@ -308,7 +327,19 @@ function forgetPhone() {
   render();
 }
 
+function formatCodeInput() {
+  const cleaned = els.code.value
+    .toUpperCase()
+    .replace(/O/g, "0")
+    .replace(/[IL]/g, "1")
+    .replace(/[^0-9A-Z]/g, "")
+    .slice(0, 8);
+  els.code.value = cleaned.length > 4 ? `${cleaned.slice(0, 4)}-${cleaned.slice(4)}` : cleaned;
+  els.pairError.hidden = true;
+}
+
 els.toggle.addEventListener("click", tap);
+els.code.addEventListener("input", formatCodeInput);
 els.pairForm.addEventListener("submit", (event) => {
   event.preventDefault();
   claimCode(els.code.value);
@@ -321,6 +352,7 @@ function resumeConnection() {
     reconnectTimer = null;
   }
   if (!socket || (socket.readyState !== WebSocket.OPEN && socket.readyState !== WebSocket.CONNECTING)) connect();
+  focusToggle();
 }
 
 document.addEventListener("visibilitychange", () => {
@@ -334,4 +366,7 @@ if (stored) {
   webToken = stored.webToken;
 }
 render();
-if (deviceId && webToken) connect();
+if (deviceId && webToken) {
+  focusToggle();
+  connect();
+}

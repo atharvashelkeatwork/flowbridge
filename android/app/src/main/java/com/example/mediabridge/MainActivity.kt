@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.View
 import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -30,6 +31,10 @@ class MainActivity : AppCompatActivity(), PhoneUi {
     private lateinit var codeView: TextView
     private lateinit var countdownView: TextView
     private lateinit var debugView: TextView
+    private lateinit var notificationPermissionButton: View
+    private lateinit var notificationAccessButton: View
+    private lateinit var batteryButton: View
+    private lateinit var pairingSection: View
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,6 +46,10 @@ class MainActivity : AppCompatActivity(), PhoneUi {
         codeView = findViewById(R.id.code)
         countdownView = findViewById(R.id.countdown)
         debugView = findViewById(R.id.debug)
+        notificationPermissionButton = findViewById(R.id.notificationPermission)
+        notificationAccessButton = findViewById(R.id.notificationAccess)
+        batteryButton = findViewById(R.id.battery)
+        pairingSection = findViewById(R.id.pairingSection)
 
         findViewById<Button>(R.id.notificationPermission).setOnClickListener { requestNotifications() }
         findViewById<Button>(R.id.notificationAccess).setOnClickListener {
@@ -117,6 +126,11 @@ class MainActivity : AppCompatActivity(), PhoneUi {
         } else {
             true
         }
+        notificationPermissionButton.visibility = if (notifications) View.GONE else View.VISIBLE
+        notificationAccessButton.visibility = if (access) View.GONE else View.VISIBLE
+        batteryButton.visibility = if (battery) View.GONE else View.VISIBLE
+        pairingSection.visibility = if (notifications && access && battery) View.VISIBLE else View.GONE
+
         fun mark(ok: Boolean) = if (ok) "✓" else "○"
         checklist.text = listOf(
             "${mark(Credentials.exists())} Credentials generated",

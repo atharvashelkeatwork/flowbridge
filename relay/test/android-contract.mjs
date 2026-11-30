@@ -24,6 +24,11 @@ const mainActivity = readSource("java/com/example/mediabridge/MainActivity.kt");
 const relayClient = readSource("java/com/example/mediabridge/RelayClient.kt");
 const service = readSource("java/com/example/mediabridge/MediaBridgeService.kt");
 const manifest = readSource("AndroidManifest.xml");
+const credentials = readSource("java/com/example/mediabridge/Credentials.kt");
+const layout = readSource("res/layout/activity_main.xml");
+const styles = readSource("res/values/styles.xml");
+const colors = readSource("res/values/colors.xml");
+const nightColors = readSource("res/values-night/colors.xml");
 
 function checkAndroidSource() {
   const apk = new URL("../../android/app/build/outputs/apk/debug/app-debug.apk", import.meta.url);
@@ -36,6 +41,27 @@ function checkAndroidSource() {
   assert.match(mainActivity, /sendRevokeWeb\(\)/, "Revoke web sessions button");
   assert.match(mainActivity, /sendRotate\(/, "Reset pairing button");
   assert.match(mainActivity, /Credentials\.exists\(\)/, "setup checklist");
+
+  assert.match(mainActivity, /notificationPermissionButton\.visibility = if \(notifications\) View\.GONE else View\.VISIBLE/, "granted permission button hidden");
+  assert.match(mainActivity, /pairingSection\.visibility = if \(notifications && access && battery\) View\.VISIBLE else View\.GONE/, "pairing gated on setup");
+  assert.match(layout, /android:id="@\+id\/pairingSection"/, "pairing section id");
+  assert.match(styles, /@drawable\/section_card/, "console-style section cards");
+  assert.match(layout, /@drawable\/top_accent/, "console-style top accent");
+  assert.match(styles, /name="SectionCard"/, "section card style");
+  assert.match(layout, /style="@style\/SectionLabel"/, "section labels");
+  assert.match(layout, /style="@style\/PrimaryButton"/, "large minimum-height buttons");
+  assert.match(styles, /17sp/, "readable checklist text");
+  assert.match(layout, /@drawable\/code_background/, "pairing code panel");
+  assert.match(styles, /56dp/, "56dp button height");
+  assert.match(styles, /@color\/button_background/, "themed button contrast");
+  assert.match(colors, /<color name="code_background">/, "light-mode code panel color");
+  assert.match(nightColors, /<color name="code_background">/, "dark-mode code panel color");
+  assert.match(colors, /<color name="panel">/, "light-mode card color");
+  assert.match(nightColors, /<color name="panel">/, "dark-mode card color");
+
+  assert.match(credentials, /Cipher\.getInstance\("AES\/GCM\/NoPadding"\)/, "valid AES-GCM transformation");
+  assert.doesNotMatch(credentials, /AES\/\$\{KeyProperties\.KEY_ALGORITHM_AES\}/, "no double-AES transformation");
+  assert.match(credentials, /setRandomizedEncryptionRequired\(false\)/, "Keystore key accepts explicit GCM IV");
 
   assert.match(relayClient, /pingInterval\(30\.seconds\)/);
   assert.match(relayClient, /send\("hb"\)/, "30 s heartbeat");
